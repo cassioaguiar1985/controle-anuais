@@ -6,15 +6,19 @@
 <meta name="theme-color" content="#1f3a5f">
 <title>Controle de Anuais</title>
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon.svg">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Anuais">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app"></div>
 <div id="toast"></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- supabase-js 2.120.0, copiado do pacote oficial do npm (versão fixa, não depende de CDN) -->
+<script src="supabase.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

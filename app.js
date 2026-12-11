@@ -8,39 +8,71 @@ const S = { user: null, perfil: null, aba: 'lista', emp: [], listas: {}, cfg: {}
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtData = d => { if (!d) return ''; const [y, m, dd] = String(d).split('-'); return `${m}/${dd}/${y}`; };
 function toast(t) { const e = document.getElementById('toast'); e.textContent = t; e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 2600); }
-const hoje = () => new Date().toLocaleDateString('en-CA'); // yyyy-mm-dd local
+const FUSO = 'America/Fortaleza'; // o mesmo fuso usado pelo banco para "atrasado" e "vence hoje"
+const hoje = () => new Date().toLocaleDateString('en-CA', { timeZone: FUSO }); // yyyy-mm-dd em Fortaleza
 
 // ---------- Autenticação ----------
+// Um único "ouvinte" de login, registrado uma vez só (antes era registrado de novo a cada iniciar()).
+// O setTimeout segue a recomendação do Supabase de não chamar o cliente direto dentro do callback.
+let recuperando = /type=recovery/.test(location.hash); // chegou pelo link de "redefinir senha"
+sb.auth.onAuthStateChange((ev, s) => setTimeout(() => aoMudarLogin(ev, s), 0));
+function aoMudarLogin(ev, s) {
+  const novo = s?.user || null;
+  if (ev === 'SIGNED_OUT') recuperando = false;
+  if (ev === 'PASSWORD_RECOVERY' || (recuperando && novo)) { recuperando = true; S.user = novo; return telaNovaSenha(); }
+  if (ev === 'INITIAL_SESSION' || novo?.id !== S.user?.id) { S.user = novo; iniciar(); }
+}
+
 async function iniciar() {
-  const { data } = await sb.auth.getSession();
-  S.user = data.session?.user || null;
-  sb.auth.onAuthStateChange((_e, s) => { const novo = s?.user || null; if ((novo?.id) !== (S.user?.id)) { S.user = novo; iniciar(); } });
+  fechaPop(); document.querySelectorAll('.modal').forEach(x => x.remove());
   if (!S.user) return telaLogin();
-  const { data: p } = await sb.from('perfis').select('*').eq('id', S.user.id).maybeSingle();
+  const { data: p, error } = await sb.from('perfis').select('*').eq('id', S.user.id).maybeSingle();
+  if (error) return telaErro(error.message);
   S.perfil = p;
   if (!p || p.status !== 'aprovado') return telaEspera(p);
-  await carregarTudo();
+  if (!(await carregarTudo())) return;
   desenhar();
 }
 
+function telaErro(msg) {
+  $app.innerHTML = `<div class="center"><div class="card"><h1>Não foi possível carregar</h1>
+    <p>${navigator.onLine ? esc(msg) : 'Sem conexão com a internet. Conecte-se e tente de novo.'}</p>
+    <button class="btn full" id="rf">Tentar de novo</button><button class="btn sec full" id="sair">Sair</button></div></div>`;
+  document.getElementById('rf').onclick = iniciar;
+  document.getElementById('sair').onclick = () => sb.auth.signOut();
+}
+
+const URL_APP = () => location.origin + location.pathname; // endereço para onde os e-mails do Supabase devolvem
+
 function telaLogin(modo = 'entrar', aviso = '', ok = false) {
-  const cad = modo === 'cadastro';
+  const cad = modo === 'cadastro', esq = modo === 'esqueci';
+  const txt = cad ? 'Crie sua conta. O administrador precisa liberar o acesso.' : esq ? 'Informe seu e-mail. Vamos enviar um link para você criar uma nova senha.' : 'Entre com seu e-mail e senha.';
   $app.innerHTML = `<div class="center"><form class="card" id="fl">
-    <h1>Controle de Anuais</h1><p>${cad ? 'Crie sua conta. O administrador precisa liberar o acesso.' : 'Entre com seu e-mail e senha.'}</p>
+    <h1>Controle de Anuais</h1><p>${txt}</p>
     ${cad ? '<label>Nome</label><input id="nome" required autocomplete="name">' : ''}
     <label>E-mail</label><input id="em" type="email" required autocomplete="email">
-    <label>Senha</label><input id="pw" type="password" required minlength="6" autocomplete="${cad ? 'new-password' : 'current-password'}">
-    <button class="btn full">${cad ? 'Criar conta' : 'Entrar'}</button>
+    ${esq ? '' : `<label>Senha</label><input id="pw" type="password" required minlength="6" autocomplete="${cad ? 'new-password' : 'current-password'}">`}
+    <button class="btn full" id="env">${cad ? 'Criar conta' : esq ? 'Enviar link' : 'Entrar'}</button>
     ${aviso ? `<div class="msg ${ok ? 'ok' : ''}">${esc(aviso)}</div>` : ''}
-    <div style="text-align:center"><button type="button" class="link" id="troca">${cad ? 'Já tenho conta' : 'Criar conta'}</button></div>
+    <div style="text-align:center">
+      <button type="button" class="link" id="troca">${cad || esq ? 'Já tenho conta' : 'Criar conta'}</button>
+      ${modo === 'entrar' ? '<br><button type="button" class="link" id="esq">Esqueci minha senha</button>' : ''}
+    </div>
   </form></div>`;
-  document.getElementById('troca').onclick = () => telaLogin(cad ? 'entrar' : 'cadastro');
+  document.getElementById('troca').onclick = () => telaLogin(cad || esq ? 'entrar' : 'cadastro');
+  if (modo === 'entrar') document.getElementById('esq').onclick = () => telaLogin('esqueci');
   document.getElementById('fl').onsubmit = async e => {
     e.preventDefault();
-    const email = document.getElementById('em').value.trim(), password = document.getElementById('pw').value;
+    const bt = document.getElementById('env'); bt.disabled = true;
+    const email = document.getElementById('em').value.trim(), password = document.getElementById('pw')?.value;
+    if (esq) {
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: URL_APP() });
+      if (error) return telaLogin('esqueci', traduz(error.message));
+      return telaLogin('entrar', 'Se este e-mail tiver conta, enviamos um link para criar uma nova senha. Confira também o spam.', true);
+    }
     if (cad) {
       const nome = document.getElementById('nome').value.trim();
-      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { nome }, emailRedirectTo: location.origin + location.pathname } });
+      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { nome }, emailRedirectTo: URL_APP() } });
       if (error) return telaLogin('cadastro', traduz(error.message));
       if (!data.session) return telaLogin('entrar', 'Conta criada. Confirme o e-mail que enviamos e depois entre. O administrador liberará seu acesso.', true);
     } else {
@@ -49,7 +81,32 @@ function telaLogin(modo = 'entrar', aviso = '', ok = false) {
     }
   };
 }
-const traduz = m => /Invalid login/i.test(m) ? 'E-mail ou senha incorretos.' : /already registered/i.test(m) ? 'Este e-mail já tem conta.' : /Email not confirmed/i.test(m) ? 'Confirme seu e-mail antes de entrar.' : /at least/i.test(m) ? 'A senha precisa de pelo menos 6 caracteres.' : m;
+
+function telaNovaSenha(aviso = '') {
+  $app.innerHTML = `<div class="center"><form class="card" id="fn">
+    <h1>Nova senha</h1><p>Escolha uma nova senha para sua conta.</p>
+    <label>Nova senha</label><input id="n1" type="password" required minlength="6" autocomplete="new-password">
+    <label>Repita a nova senha</label><input id="n2" type="password" required minlength="6" autocomplete="new-password">
+    <button class="btn full" id="env">Salvar nova senha</button>
+    ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}
+  </form></div>`;
+  document.getElementById('fn').onsubmit = async e => {
+    e.preventDefault();
+    const a = document.getElementById('n1').value, b = document.getElementById('n2').value;
+    if (a !== b) return telaNovaSenha('As duas senhas não são iguais.');
+    document.getElementById('env').disabled = true;
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) return telaNovaSenha(traduz(error.message));
+    recuperando = false; history.replaceState(null, '', URL_APP());
+    toast('Senha alterada.'); iniciar();
+  };
+}
+
+const traduz = m => /Invalid login/i.test(m) ? 'E-mail ou senha incorretos.' : /already registered/i.test(m) ? 'Este e-mail já tem conta.'
+  : /Email not confirmed/i.test(m) ? 'Confirme seu e-mail antes de entrar.' : /at least/i.test(m) ? 'A senha precisa de pelo menos 6 caracteres.'
+  : /should be different/i.test(m) ? 'A nova senha precisa ser diferente da anterior.' : /rate limit|security purposes/i.test(m) ? 'Muitas tentativas. Aguarde um minuto e tente de novo.'
+  : /pwned|leaked|weak/i.test(m) ? 'Esta senha é fraca ou já apareceu em vazamentos. Escolha outra.'
+  : /Failed to fetch|NetworkError/i.test(m) ? 'Sem conexão com a internet.' : m;
 
 function telaEspera(p) {
   const rec = p?.status === 'recusado';
@@ -61,18 +118,33 @@ function telaEspera(p) {
 }
 
 // ---------- Dados ----------
+// O Supabase devolve no máximo 1000 linhas por pedido, então as empresas vêm em páginas.
+async function todasEmpresas() {
+  const pg = 1000, out = [];
+  for (let i = 0; ; i += pg) {
+    const { data, error } = await sb.from('empresas_v').select('*').order('ordem').order('id').range(i, i + pg - 1);
+    if (error) return { error };
+    out.push(...data);
+    if (data.length < pg) return { data: out };
+  }
+}
+
+// Devolve true se carregou tudo; em caso de erro mostra a mensagem e devolve false.
 async function carregarTudo() {
-  const [e, l, c] = await Promise.all([
-    sb.from('empresas_v').select('*').order('ordem').order('id').limit(5000),
+  const [e, l, c, p] = await Promise.all([
+    todasEmpresas(),
     sb.from('listas').select('*').order('ordem'),
-    sb.from('configuracoes').select('*').eq('id', 1).maybeSingle()
+    sb.from('configuracoes').select('*').eq('id', 1).maybeSingle(),
+    S.perfil.is_admin ? sb.from('perfis').select('*').order('criado_em', { ascending: false }) : Promise.resolve({ data: [] })
   ]);
-  if (e.error) return toast('Erro ao carregar: ' + e.error.message);
-  S.emp = e.data || [];
+  const err = e.error || l.error || c.error || p.error;
+  if (err) { if (S.emp.length) toast('Erro ao carregar: ' + traduz(err.message)); else telaErro(traduz(err.message)); return false; }
+  S.emp = e.data;
   S.listas = {};
-  (l.data || []).forEach(x => (S.listas[x.tipo] ||= []).push(x.valor));
+  l.data.forEach(x => (S.listas[x.tipo] ||= []).push(x.valor));
   S.cfg = c.data || {};
-  if (S.perfil.is_admin) { const p = await sb.from('perfis').select('*').order('criado_em', { ascending: false }); S.perfis = p.data || []; }
+  S.perfis = p.data || [];
+  return true;
 }
 
 // ---------- Interface ----------
@@ -96,7 +168,7 @@ function desenhar() {
 async function organizar() {
   const b = document.getElementById('org'); b.disabled = true; b.textContent = 'Organizando...';
   const { error } = await sb.rpc('organizar');
-  if (error) toast('Erro: ' + error.message); else { await carregarTudo(); toast('Lista organizada.'); }
+  if (error) toast('Erro: ' + traduz(error.message)); else if (await carregarTudo()) toast('Lista organizada.');
   desenhar();
 }
 
@@ -153,7 +225,7 @@ function lista(m, fin) {
     <div class="cards">${rows.map(r => `<div class="c s${numSt(r.status)}" data-id="${r.id}"><b>${esc(r.empresa)}</b><small>${esc(r.form)} · deadline ${fmtData(r.deadline)}</small><small>${esc(r.status) || 'sem status'} · ${esc(r.pagamento)}</small><small>${esc(r.bookkeeper)} ${tagSit(r)} ${r.enviar ? '<span class="tag t-env">ENVIAR</span>' : ''}</small></div>`).join('')}</div>`;
   document.getElementById('q').oninput = e => { S.busca = e.target.value; const p = e.target.selectionStart; lista(m, fin); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(p, p); };
   const lf = document.getElementById('lf'); if (lf) lf.onclick = () => { S.filt[tabKey(fin)] = {}; delete S.ord[tabKey(fin)]; lista(m, fin); };
-  document.getElementById('fm').onchange = e => { if (e.target.value) abreFiltro(e.target.value, null, fin, m); };
+  document.getElementById('fm').onchange = e => { const k = e.target.value; e.target.value = ''; if (k) abreFiltro(k, null, fin, m); }; // volta ao início para poder escolher a mesma coluna de novo
   m.querySelectorAll('th[data-k]').forEach(t => t.onclick = ev => { ev.stopPropagation(); abreFiltro(t.dataset.k, t, fin, m); });
   m.querySelectorAll('[data-id]').forEach(el => el.onclick = () => formEmpresa(S.emp.find(x => x.id == el.dataset.id)));
 }
@@ -206,7 +278,11 @@ function formEmpresa(r) {
   const campo = ([k, t, tp]) => {
     const v = r[k] ?? '';
     let c;
-    if (S.listas[tp]) c = `<select id="f_${k}"><option value=""></option>${S.listas[tp].map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    if (S.listas[tp]) {
+      // Se o valor salvo não está mais na lista, ele continua como opção (antes era apagado ao salvar).
+      const ops = v && !S.listas[tp].includes(v) ? [...S.listas[tp], v] : S.listas[tp];
+      c = `<select id="f_${k}"><option value=""></option>${ops.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    }
     else if (tp === 'area') c = `<textarea id="f_${k}">${esc(v)}</textarea>`;
     else c = `<input id="f_${k}" type="${tp}" value="${esc(v)}">`;
     return `<div class="${tp === 'area' ? 'w' : ''}"><label>${t}</label>${c}</div>`;
@@ -214,15 +290,16 @@ function formEmpresa(r) {
   const auto = novo ? '' : `<div class="w aut" style="padding:8px;border-radius:8px;margin-top:10px;font-size:13px"><b>Automático:</b> deadline ${fmtData(r.deadline) || '—'} · prazo ${fmtData(r.prazo) || '—'} · situação ${esc(r.situacao) || '—'} · próx. cobrança ${r.enviar ? 'ENVIAR' : fmtData(r.proxima_cobranca) || '—'}</div>`;
   const d = document.createElement('div'); d.className = 'modal';
   d.innerHTML = `<form class="mc"><h2>${novo ? 'Nova empresa' : esc(r.empresa)}</h2><div class="fg">${CAMPOS.map(campo).join('')}</div>${auto}
-    <div id="er"></div><div class="acts">${novo ? '' : '<button type="button" class="btn rd" id="del">Excluir</button>'}<button type="button" class="btn sec" id="cx">Cancelar</button><button class="btn ok">Salvar</button></div></form>`;
+    <div id="er"></div><div class="acts">${novo || !S.perfil.is_admin ? '' : '<button type="button" class="btn rd" id="del">Excluir</button>'}<button type="button" class="btn sec" id="cx">Cancelar</button><button class="btn ok" id="sv">Salvar</button></div></form>`;
   document.body.appendChild(d);
   const fechar = () => d.remove();
   d.querySelector('#cx').onclick = fechar;
   d.onclick = e => { if (e.target === d) fechar(); };
-  if (!novo) d.querySelector('#del').onclick = async () => {
+  const del = d.querySelector('#del'); // só administradores veem o botão (e o banco só aceita deles)
+  if (del) del.onclick = async () => {
     if (!confirm(`Excluir "${r.empresa}" definitivamente?`)) return;
     const { error } = await sb.from('empresas').delete().eq('id', r.id);
-    if (error) return toast(error.message);
+    if (error) return toast(traduz(error.message));
     fechar(); await carregarTudo(); desenhar(); toast('Empresa excluída.');
   };
   d.querySelector('form').onsubmit = async e => {
@@ -231,10 +308,16 @@ function formEmpresa(r) {
     CAMPOS.forEach(([k]) => { const v = d.querySelector('#f_' + k).value.trim(); o[k] = v === '' ? null : v; });
     if (!o.empresa) return d.querySelector('#er').innerHTML = '<div class="msg">Informe o nome da empresa.</div>';
     // Datas: o mesmo campo "inicio" define o prazo; a "conclusão" marca a empresa como concluída (regras no banco)
+    const sv = d.querySelector('#sv'); sv.disabled = true; // evita salvar duas vezes com clique duplo
+    const erro = t => { sv.disabled = false; d.querySelector('#er').innerHTML = `<div class="msg">${esc(t)}</div>`; };
     let res;
     if (novo) { o.ordem = (S.emp.reduce((a, x) => Math.max(a, x.ordem || 0), 0)) + 1; res = await sb.from('empresas').insert(o); }
-    else res = await sb.from('empresas').update(o).eq('id', r.id);
-    if (res.error) return d.querySelector('#er').innerHTML = `<div class="msg">${esc(res.error.message)}</div>`;
+    else {
+      // Só grava se ninguém alterou a empresa desde que o formulário foi aberto.
+      res = await sb.from('empresas').update(o).eq('id', r.id).eq('atualizado_em', r.atualizado_em).select('id');
+      if (!res.error && !res.data.length) return erro('Outra pessoa alterou esta empresa enquanto você editava. Copie o que mudou, feche e abra de novo.');
+    }
+    if (res.error) return erro(traduz(res.error.message));
     fechar(); await carregarTudo();
     if (!novo && (o.status !== r.status || o.pagamento !== r.pagamento)) await sb.rpc('organizar'), await carregarTudo();
     desenhar(); toast('Salvo.');
@@ -263,7 +346,7 @@ function usuarios(m) {
     <span style="display:flex;gap:6px">${p.id === S.user.id ? '' : `${p.status !== 'aprovado' ? `<button class="btn ok" data-a="aprovado" data-u="${p.id}">Aprovar</button>` : ''}${p.status !== 'recusado' ? `<button class="btn rd" data-a="recusado" data-u="${p.id}">${p.status === 'aprovado' ? 'Bloquear' : 'Recusar'}</button>` : ''}`}</span></div>`).join('')}</div>`;
   m.querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
     const { error } = await sb.from('perfis').update({ status: b.dataset.a }).eq('id', b.dataset.u);
-    if (error) return toast(error.message);
+    if (error) return toast(traduz(error.message));
     await carregarTudo(); desenhar(); toast('Atualizado.');
   });
 }
@@ -275,11 +358,15 @@ function config(m) {
     <label>Dias entre cobranças</label><input id="c2" type="number" min="0" value="${S.cfg.dias_cobranca ?? 7}">
     <button class="btn full" id="sv">Salvar</button></div>`;
   document.getElementById('sv').onclick = async () => {
-    const { error } = await sb.from('configuracoes').update({ dias_prazo: +document.getElementById('c1').value, dias_cobranca: +document.getElementById('c2').value }).eq('id', 1);
-    if (error) return toast(error.message);
+    const dp = parseInt(document.getElementById('c1').value, 10), dc = parseInt(document.getElementById('c2').value, 10);
+    if (!(dp >= 0 && dc >= 0)) return toast('Informe números inteiros, 0 ou mais.');
+    const { error } = await sb.from('configuracoes').update({ dias_prazo: dp, dias_cobranca: dc }).eq('id', 1);
+    if (error) return toast(traduz(error.message));
     await carregarTudo(); desenhar(); toast('Configurações salvas.');
   };
 }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
-iniciar();
+// Não chama iniciar() aqui: o ouvinte de login lá em cima recebe o evento INITIAL_SESSION e começa sozinho.
+// Se o Supabase não responder (sem internet na primeira abertura), mostra um aviso em vez de tela branca.
+setTimeout(() => { if (!$app.innerHTML.trim()) telaErro('O servidor demorou para responder.'); }, 10000);
