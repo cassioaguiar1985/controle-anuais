@@ -1,0 +1,228 @@
+// Controle de Anuais — app web (PWA). Dados e regras ficam no Supabase.
+const SB_URL = 'https://rykiniuhmtgwrudxybog.supabase.co';
+const SB_KEY = 'sb_publishable_NQ2JFeZWkXSCO6YurDM4Tw_bXqaBlvm'; // chave pública (segura: o acesso é controlado por RLS)
+const sb = supabase.createClient(SB_URL, SB_KEY);
+const $app = document.getElementById('app');
+const S = { user: null, perfil: null, aba: 'lista', emp: [], listas: {}, cfg: {}, perfis: [], filtroStatus: '', busca: '', book: '' };
+
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtData = d => { if (!d) return ''; const [y, m, dd] = String(d).split('-'); return `${m}/${dd}/${y}`; };
+function toast(t) { const e = document.getElementById('toast'); e.textContent = t; e.classList.add('on'); setTimeout(() => e.classList.remove('on'), 2600); }
+const hoje = () => new Date().toLocaleDateString('en-CA'); // yyyy-mm-dd local
+
+// ---------- Autenticação ----------
+async function iniciar() {
+  const { data } = await sb.auth.getSession();
+  S.user = data.session?.user || null;
+  sb.auth.onAuthStateChange((_e, s) => { const novo = s?.user || null; if ((novo?.id) !== (S.user?.id)) { S.user = novo; iniciar(); } });
+  if (!S.user) return telaLogin();
+  const { data: p } = await sb.from('perfis').select('*').eq('id', S.user.id).maybeSingle();
+  S.perfil = p;
+  if (!p || p.status !== 'aprovado') return telaEspera(p);
+  await carregarTudo();
+  desenhar();
+}
+
+function telaLogin(modo = 'entrar', aviso = '', ok = false) {
+  const cad = modo === 'cadastro';
+  $app.innerHTML = `<div class="center"><form class="card" id="fl">
+    <h1>Controle de Anuais</h1><p>${cad ? 'Crie sua conta. O administrador precisa liberar o acesso.' : 'Entre com seu e-mail e senha.'}</p>
+    ${cad ? '<label>Nome</label><input id="nome" required autocomplete="name">' : ''}
+    <label>E-mail</label><input id="em" type="email" required autocomplete="email">
+    <label>Senha</label><input id="pw" type="password" required minlength="6" autocomplete="${cad ? 'new-password' : 'current-password'}">
+    <button class="btn full">${cad ? 'Criar conta' : 'Entrar'}</button>
+    ${aviso ? `<div class="msg ${ok ? 'ok' : ''}">${esc(aviso)}</div>` : ''}
+    <div style="text-align:center"><button type="button" class="link" id="troca">${cad ? 'Já tenho conta' : 'Criar conta'}</button></div>
+  </form></div>`;
+  document.getElementById('troca').onclick = () => telaLogin(cad ? 'entrar' : 'cadastro');
+  document.getElementById('fl').onsubmit = async e => {
+    e.preventDefault();
+    const email = document.getElementById('em').value.trim(), password = document.getElementById('pw').value;
+    if (cad) {
+      const nome = document.getElementById('nome').value.trim();
+      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { nome }, emailRedirectTo: location.origin + location.pathname } });
+      if (error) return telaLogin('cadastro', traduz(error.message));
+      if (!data.session) return telaLogin('entrar', 'Conta criada. Confirme o e-mail que enviamos e depois entre. O administrador liberará seu acesso.', true);
+    } else {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) return telaLogin('entrar', traduz(error.message));
+    }
+  };
+}
+const traduz = m => /Invalid login/i.test(m) ? 'E-mail ou senha incorretos.' : /already registered/i.test(m) ? 'Este e-mail já tem conta.' : /Email not confirmed/i.test(m) ? 'Confirme seu e-mail antes de entrar.' : /at least/i.test(m) ? 'A senha precisa de pelo menos 6 caracteres.' : m;
+
+function telaEspera(p) {
+  const rec = p?.status === 'recusado';
+  $app.innerHTML = `<div class="center"><div class="card"><h1>${rec ? 'Acesso não liberado' : 'Aguardando liberação'}</h1>
+    <p>${rec ? 'O administrador não liberou este acesso.' : 'Sua conta foi criada. Assim que o administrador aprovar, você poderá usar o sistema.'}</p>
+    <button class="btn full" id="rf">Verificar novamente</button><button class="btn sec full" id="sair">Sair</button></div></div>`;
+  document.getElementById('rf').onclick = iniciar;
+  document.getElementById('sair').onclick = () => sb.auth.signOut();
+}
+
+// ---------- Dados ----------
+async function carregarTudo() {
+  const [e, l, c] = await Promise.all([
+    sb.from('empresas_v').select('*').order('ordem').order('id').limit(5000),
+    sb.from('listas').select('*').order('ordem'),
+    sb.from('configuracoes').select('*').eq('id', 1).maybeSingle()
+  ]);
+  if (e.error) return toast('Erro ao carregar: ' + e.error.message);
+  S.emp = e.data || [];
+  S.listas = {};
+  (l.data || []).forEach(x => (S.listas[x.tipo] ||= []).push(x.valor));
+  S.cfg = c.data || {};
+  if (S.perfil.is_admin) { const p = await sb.from('perfis').select('*').order('criado_em', { ascending: false }); S.perfis = p.data || []; }
+}
+
+// ---------- Interface ----------
+function desenhar() {
+  const pend = S.perfis.filter(p => p.status === 'pendente').length;
+  const abas = [['lista', 'Lista'], ['painel', 'Painel'], ['fin', 'Finalizadas e canceladas']];
+  if (S.perfil.is_admin) abas.push(['usuarios', 'Usuários' + (pend ? ` (${pend})` : '')], ['cfg', 'Configurações']);
+  $app.innerHTML = `<header><h1>Controle de Anuais</h1>
+      <button class="btn" id="org" title="Reordena a lista pela data de pagamento">ORGANIZAR</button>
+      <button class="btn" id="novo">+ Empresa</button><button class="btn" id="sair">Sair</button></header>
+    <nav>${abas.map(([k, t]) => `<button data-a="${k}" class="${S.aba === k ? 'on' : ''}">${t}</button>`).join('')}</nav>
+    <main id="main"></main>`;
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.aba = b.dataset.a; desenhar(); });
+  document.getElementById('sair').onclick = () => sb.auth.signOut();
+  document.getElementById('novo').onclick = () => formEmpresa(null);
+  document.getElementById('org').onclick = organizar;
+  const m = document.getElementById('main');
+  ({ lista: () => lista(m, false), fin: () => lista(m, true), painel: () => painel(m), usuarios: () => usuarios(m), cfg: () => config(m) })[S.aba]();
+}
+
+async function organizar() {
+  const b = document.getElementById('org'); b.disabled = true; b.textContent = 'Organizando...';
+  const { error } = await sb.rpc('organizar');
+  if (error) toast('Erro: ' + error.message); else { await carregarTudo(); toast('Lista organizada.'); }
+  desenhar();
+}
+
+const numSt = s => { const m = /^(\d+)\./.exec(s || ''); return m ? m[1] : '0'; };
+function tagSit(r) {
+  const s = (r.situacao || '').toUpperCase();
+  const cl = s.startsWith('ATRAS') ? 't-atr' : s.startsWith('VENCE HOJE') ? 't-hoje' : '';
+  return r.situacao ? `<span class="tag ${cl}">${esc(r.situacao)}</span>` : '';
+}
+function cobranca(r) {
+  if (r.enviar) return '<span class="tag t-env">ENVIAR</span>';
+  const d = r.proxima_cobranca; if (!d) return '';
+  return d <= hoje() ? `<span class="tag t-atr">${fmtData(d)}</span>` : fmtData(d);
+}
+
+function lista(m, fin) {
+  const base = S.emp.filter(r => !!r.finalizada === fin);
+  const books = [...new Set(base.map(r => r.bookkeeper).filter(Boolean))].sort();
+  const st = S.listas.status || [];
+  const q = S.busca.toLowerCase();
+  const rows = base.filter(r => (!S.filtroStatus || (S.filtroStatus === '__vazio' ? !r.status : r.status === S.filtroStatus))
+    && (!S.book || r.bookkeeper === S.book)
+    && (!q || [r.empresa, r.contato, r.email, r.pendencia, r.descricao].some(x => (x || '').toLowerCase().includes(q))));
+  m.innerHTML = `<div class="bar">
+      <input id="q" placeholder="Buscar empresa, contato, e-mail..." value="${esc(S.busca)}">
+      <select id="fs"><option value="">STATUS: TODOS</option><option value="__vazio" ${S.filtroStatus === '__vazio' ? 'selected' : ''}>(sem status)</option>${st.map(x => `<option ${S.filtroStatus === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <select id="fb"><option value="">BOOKKEEPER: TODOS</option>${books.map(x => `<option ${S.book === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <span style="align-self:center;color:var(--mut)">${rows.length} de ${base.length}</span></div>
+    <div class="tw" style="max-height:calc(100vh - 190px)"><table><thead><tr>
+      <th>Entrada</th><th>Empresa</th><th>Form</th><th>Deadline</th><th>Status</th><th>Pagamento</th><th>Data pgto</th><th>Bookkeeper</th><th>Prazo</th><th>Situação</th><th>Pendência</th><th>Próx. cobrança</th><th>Contato</th></tr></thead><tbody>
+      ${rows.map(r => `<tr class="row s${numSt(r.status)}" data-id="${r.id}"><td>${fmtData(r.data_entrada)}</td><td><b>${esc(r.empresa)}</b></td><td>${esc(r.form)}</td><td>${fmtData(r.deadline)}</td><td>${esc(r.status)}</td><td>${esc(r.pagamento)}</td><td>${fmtData(r.data_pgto)}</td><td>${esc(r.bookkeeper)}</td><td>${fmtData(r.prazo)}</td><td>${tagSit(r)}</td><td>${esc(r.pendencia)}</td><td>${cobranca(r)}</td><td>${esc(r.contato)}</td></tr>`).join('')}
+      </tbody></table></div>
+    <div class="cards">${rows.map(r => `<div class="c s${numSt(r.status)}" data-id="${r.id}"><b>${esc(r.empresa)}</b><small>${esc(r.form)} · deadline ${fmtData(r.deadline)}</small><small>${esc(r.status) || 'sem status'} · ${esc(r.pagamento)}</small><small>${esc(r.bookkeeper)} ${tagSit(r)} ${r.enviar ? '<span class="tag t-env">ENVIAR</span>' : ''}</small></div>`).join('')}</div>`;
+  document.getElementById('q').oninput = e => { S.busca = e.target.value; const p = e.target.selectionStart; lista(m, fin); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(p, p); };
+  document.getElementById('fs').onchange = e => { S.filtroStatus = e.target.value; lista(m, fin); };
+  document.getElementById('fb').onchange = e => { S.book = e.target.value; lista(m, fin); };
+  m.querySelectorAll('[data-id]').forEach(el => el.onclick = () => formEmpresa(S.emp.find(x => x.id == el.dataset.id)));
+}
+
+// ---------- Formulário de empresa ----------
+const CAMPOS = [
+  ['data_entrada', 'Data entrada', 'date'], ['empresa', 'Empresa', 'text'], ['form', 'Form', 'form'], ['imposto_pessoal', 'Imposto pessoal', 'sim_nao'],
+  ['dec_1099', '1099', 'sim_nao'], ['annual_report', 'Annual report', 'annual'], ['status', 'Status', 'status'], ['pagamento', 'Pagamento', 'pagamento'],
+  ['data_pgto', 'Data do pagamento', 'date'], ['bookkeeper', 'Bookkeeper', 'text'], ['inicio', 'Início', 'date'], ['conclusao', 'Conclusão', 'date'],
+  ['revisor', 'Revisor', 'text'], ['pendencia', 'Pendência', 'text'], ['primeiro_envio', '1º envio', 'date'], ['ultima_cobranca', 'Última cobrança', 'date'],
+  ['contato', 'Contato', 'text'], ['email', 'E-mail', 'email'], ['telefone', 'Telefone', 'text'], ['descricao', 'Descrição / última ação (comece com a data)', 'area']
+];
+function formEmpresa(r) {
+  const novo = !r; r = r || {};
+  const campo = ([k, t, tp]) => {
+    const v = r[k] ?? '';
+    let c;
+    if (S.listas[tp]) c = `<select id="f_${k}"><option value=""></option>${S.listas[tp].map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    else if (tp === 'area') c = `<textarea id="f_${k}">${esc(v)}</textarea>`;
+    else c = `<input id="f_${k}" type="${tp}" value="${esc(v)}">`;
+    return `<div class="${tp === 'area' ? 'w' : ''}"><label>${t}</label>${c}</div>`;
+  };
+  const auto = novo ? '' : `<div class="w aut" style="padding:8px;border-radius:8px;margin-top:10px;font-size:13px"><b>Automático:</b> deadline ${fmtData(r.deadline) || '—'} · prazo ${fmtData(r.prazo) || '—'} · situação ${esc(r.situacao) || '—'} · próx. cobrança ${r.enviar ? 'ENVIAR' : fmtData(r.proxima_cobranca) || '—'}</div>`;
+  const d = document.createElement('div'); d.className = 'modal';
+  d.innerHTML = `<form class="mc"><h2>${novo ? 'Nova empresa' : esc(r.empresa)}</h2><div class="fg">${CAMPOS.map(campo).join('')}</div>${auto}
+    <div id="er"></div><div class="acts">${novo ? '' : '<button type="button" class="btn rd" id="del">Excluir</button>'}<button type="button" class="btn sec" id="cx">Cancelar</button><button class="btn ok">Salvar</button></div></form>`;
+  document.body.appendChild(d);
+  const fechar = () => d.remove();
+  d.querySelector('#cx').onclick = fechar;
+  d.onclick = e => { if (e.target === d) fechar(); };
+  if (!novo) d.querySelector('#del').onclick = async () => {
+    if (!confirm(`Excluir "${r.empresa}" definitivamente?`)) return;
+    const { error } = await sb.from('empresas').delete().eq('id', r.id);
+    if (error) return toast(error.message);
+    fechar(); await carregarTudo(); desenhar(); toast('Empresa excluída.');
+  };
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const o = {};
+    CAMPOS.forEach(([k]) => { const v = d.querySelector('#f_' + k).value.trim(); o[k] = v === '' ? null : v; });
+    if (!o.empresa) return d.querySelector('#er').innerHTML = '<div class="msg">Informe o nome da empresa.</div>';
+    // Datas: o mesmo campo "inicio" define o prazo; a "conclusão" marca a empresa como concluída (regras no banco)
+    let res;
+    if (novo) { o.ordem = (S.emp.reduce((a, x) => Math.max(a, x.ordem || 0), 0)) + 1; res = await sb.from('empresas').insert(o); }
+    else res = await sb.from('empresas').update(o).eq('id', r.id);
+    if (res.error) return d.querySelector('#er').innerHTML = `<div class="msg">${esc(res.error.message)}</div>`;
+    fechar(); await carregarTudo();
+    if (!novo && (o.status !== r.status || o.pagamento !== r.pagamento)) await sb.rpc('organizar'), await carregarTudo();
+    desenhar(); toast('Salvo.');
+  };
+}
+
+// ---------- Painel ----------
+function painel(m) {
+  const w = S.emp.filter(r => !r.finalizada), h = hoje();
+  const up = r => (r.situacao || '').toUpperCase();
+  const atr = w.filter(r => up(r).startsWith('ATRAS')), vh = w.filter(r => up(r).startsWith('VENCE HOJE'));
+  const cob = w.filter(r => r.enviar || (r.proxima_cobranca && r.proxima_cobranca <= h));
+  const por = (arr, f) => Object.entries(arr.reduce((a, r) => { const k = f(r) || '(vazio)'; a[k] = (a[k] || 0) + 1; return a; }, {})).sort((a, b) => a[0].localeCompare(b[0], 'pt', { numeric: true }));
+  const li = rs => rs.length ? rs.map(r => `<div class="li" data-id="${r.id}" style="cursor:pointer"><span>${esc(r.empresa)}</span><span>${esc(r.bookkeeper)} ${tagSit(r)}</span></div>`).join('') : '<div class="li">Nada por aqui.</div>';
+  m.innerHTML = `<div class="kpis"><div class="kpi rd"><b>${atr.length}</b>Atrasados</div><div class="kpi"><b>${vh.length}</b>Vencem hoje</div><div class="kpi"><b>${cob.length}</b>Cobranças a fazer</div><div class="kpi"><b>${w.length}</b>Em andamento</div></div>
+   <div class="grid2"><div class="box"><h3>Atrasados</h3>${li(atr)}</div><div class="box"><h3>Vencem hoje</h3>${li(vh)}</div>
+   <div class="box"><h3>Cobranças</h3>${cob.length ? cob.map(r => `<div class="li" data-id="${r.id}" style="cursor:pointer"><span>${esc(r.empresa)}</span><span>${cobranca(r)}</span></div>`).join('') : '<div class="li">Nada por aqui.</div>'}</div>
+   <div class="box"><h3>Por status</h3>${por(w, r => r.status).map(([k, v]) => `<div class="li"><span>${esc(k)}</span><b>${v}</b></div>`).join('')}</div>
+   <div class="box"><h3>Por bookkeeper</h3>${por(w, r => r.bookkeeper).map(([k, v]) => `<div class="li"><span>${esc(k)}</span><b>${v}</b></div>`).join('')}</div></div>`;
+  m.querySelectorAll('[data-id]').forEach(el => el.onclick = () => formEmpresa(S.emp.find(x => x.id == el.dataset.id)));
+}
+
+// ---------- Usuários (admin) ----------
+function usuarios(m) {
+  m.innerHTML = `<div class="box"><h3>Usuários</h3>${S.perfis.map(p => `<div class="li" style="align-items:center;flex-wrap:wrap"><span><b>${esc(p.nome || '(sem nome)')}</b><br><small>${esc(p.email)} · <span class="tag">${esc(p.status)}</span>${p.is_admin ? ' <span class="tag">admin</span>' : ''}</small></span>
+    <span style="display:flex;gap:6px">${p.id === S.user.id ? '' : `${p.status !== 'aprovado' ? `<button class="btn ok" data-a="aprovado" data-u="${p.id}">Aprovar</button>` : ''}${p.status !== 'recusado' ? `<button class="btn rd" data-a="recusado" data-u="${p.id}">${p.status === 'aprovado' ? 'Bloquear' : 'Recusar'}</button>` : ''}`}</span></div>`).join('')}</div>`;
+  m.querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('perfis').update({ status: b.dataset.a }).eq('id', b.dataset.u);
+    if (error) return toast(error.message);
+    await carregarTudo(); desenhar(); toast('Atualizado.');
+  });
+}
+
+// ---------- Configurações (admin) ----------
+function config(m) {
+  m.innerHTML = `<div class="box" style="max-width:420px"><h3>Prazos</h3>
+    <label>Dias de prazo para lançar</label><input id="c1" type="number" min="0" value="${S.cfg.dias_prazo ?? 7}">
+    <label>Dias entre cobranças</label><input id="c2" type="number" min="0" value="${S.cfg.dias_cobranca ?? 7}">
+    <button class="btn full" id="sv">Salvar</button></div>`;
+  document.getElementById('sv').onclick = async () => {
+    const { error } = await sb.from('configuracoes').update({ dias_prazo: +document.getElementById('c1').value, dias_cobranca: +document.getElementById('c2').value }).eq('id', 1);
+    if (error) return toast(error.message);
+    await carregarTudo(); desenhar(); toast('Configurações salvas.');
+  };
+}
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+iniciar();
