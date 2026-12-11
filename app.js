@@ -3,7 +3,7 @@ const SB_URL = 'https://rykiniuhmtgwrudxybog.supabase.co';
 const SB_KEY = 'sb_publishable_NQ2JFeZWkXSCO6YurDM4Tw_bXqaBlvm'; // chave pública (segura: o acesso é controlado por RLS)
 const sb = supabase.createClient(SB_URL, SB_KEY);
 const $app = document.getElementById('app');
-const S = { user: null, perfil: null, aba: 'lista', emp: [], listas: {}, cfg: {}, perfis: [], filtroStatus: '', busca: '', book: '' };
+const S = { user: null, perfil: null, aba: 'lista', emp: [], listas: {}, cfg: {}, perfis: [], busca: '', filt: {}, ord: {} };
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtData = d => { if (!d) return ''; const [y, m, dd] = String(d).split('-'); return `${m}/${dd}/${y}`; };
@@ -112,28 +112,85 @@ function cobranca(r) {
   return d <= hoje() ? `<span class="tag t-atr">${fmtData(d)}</span>` : fmtData(d);
 }
 
+// ---------- Lista com filtros por coluna (estilo Excel) ----------
+const COLS = [
+  ['data_entrada', 'Entrada', 'd'], ['empresa', 'Empresa'], ['form', 'Form'], ['deadline', 'Deadline', 'd'], ['status', 'Status'],
+  ['pagamento', 'Pagamento'], ['data_pgto', 'Data pgto', 'd'], ['bookkeeper', 'Bookkeeper'], ['prazo', 'Prazo', 'd'], ['situacao', 'Situação'],
+  ['pendencia', 'Pendência'], ['proxima_cobranca', 'Próx. cobrança', 'c'], ['contato', 'Contato']
+];
+const VAZIO = '(vazio)';
+const colDe = k => COLS.find(c => c[0] === k);
+const dispVal = (r, [k, , t]) => {
+  const v = t === 'd' ? fmtData(r[k]) : t === 'c' ? (r.enviar ? 'ENVIAR' : fmtData(r[k])) : String(r[k] ?? '');
+  return v.trim() || VAZIO;
+};
+const chaveData = v => v.length === 10 ? v.slice(6) + v.slice(0, 2) + v.slice(3, 5) : v;
+const cmpVals = c => (a, b) => {
+  if (a === b) return 0; if (a === VAZIO) return 1; if (b === VAZIO) return -1;
+  if (c[2]) { if (a === 'ENVIAR') return -1; if (b === 'ENVIAR') return 1; return chaveData(a) < chaveData(b) ? -1 : 1; }
+  return a.localeCompare(b, 'pt', { numeric: true, sensitivity: 'base' });
+};
+const tabKey = fin => fin ? 'f' : 'l';
+const filtrosDe = fin => (S.filt[tabKey(fin)] ||= {});
+const aplicaFiltros = (rows, F, exceto) => rows.filter(r => Object.entries(F).every(([k, set]) => k === exceto || set.has(dispVal(r, colDe(k)))));
+
 function lista(m, fin) {
   const base = S.emp.filter(r => !!r.finalizada === fin);
-  const books = [...new Set(base.map(r => r.bookkeeper).filter(Boolean))].sort();
-  const st = S.listas.status || [];
+  const F = filtrosDe(fin), ord = S.ord[tabKey(fin)];
   const q = S.busca.toLowerCase();
-  const rows = base.filter(r => (!S.filtroStatus || (S.filtroStatus === '__vazio' ? !r.status : r.status === S.filtroStatus))
-    && (!S.book || r.bookkeeper === S.book)
-    && (!q || [r.empresa, r.contato, r.email, r.pendencia, r.descricao].some(x => (x || '').toLowerCase().includes(q))));
+  let rows = aplicaFiltros(base, F).filter(r => !q || [r.empresa, r.contato, r.email, r.pendencia, r.descricao].some(x => (x || '').toLowerCase().includes(q)));
+  if (ord) { const c = colDe(ord.k), cmp = cmpVals(c); rows = rows.slice().sort((a, b) => { const va = dispVal(a, c), vb = dispVal(b, c); if (va === VAZIO || vb === VAZIO) return cmp(va, vb); return ord.dir === 'desc' ? cmp(vb, va) : cmp(va, vb); }); }
+  const nF = Object.keys(F).length;
+  const th = c => { const on = F[c[0]] || ord?.k === c[0]; const ic = (ord?.k === c[0] ? (ord.dir === 'asc' ? '↑' : '↓') : '') + (F[c[0]] ? '⧩' : '▾'); return `<th class="fth ${on ? 'on' : ''}" data-k="${c[0]}" title="Filtrar / ordenar">${c[1]}<span class="fi">${ic}</span></th>`; };
   m.innerHTML = `<div class="bar">
       <input id="q" placeholder="Buscar empresa, contato, e-mail..." value="${esc(S.busca)}">
-      <select id="fs"><option value="">STATUS: TODOS</option><option value="__vazio" ${S.filtroStatus === '__vazio' ? 'selected' : ''}>(sem status)</option>${st.map(x => `<option ${S.filtroStatus === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
-      <select id="fb"><option value="">BOOKKEEPER: TODOS</option>${books.map(x => `<option ${S.book === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <select id="fm" class="mob"><option value="">Filtrar por coluna...</option>${COLS.map(c => `<option value="${c[0]}">${c[1]}${F[c[0]] ? ' (filtrado)' : ''}</option>`).join('')}</select>
+      ${nF || ord ? `<button class="btn sec" id="lf">Limpar filtros${nF ? ` (${nF})` : ''}</button>` : ''}
       <span style="align-self:center;color:var(--mut)">${rows.length} de ${base.length}</span></div>
-    <div class="tw" style="max-height:calc(100vh - 190px)"><table><thead><tr>
-      <th>Entrada</th><th>Empresa</th><th>Form</th><th>Deadline</th><th>Status</th><th>Pagamento</th><th>Data pgto</th><th>Bookkeeper</th><th>Prazo</th><th>Situação</th><th>Pendência</th><th>Próx. cobrança</th><th>Contato</th></tr></thead><tbody>
+    <div class="tw" style="max-height:calc(100vh - 190px)"><table><thead><tr>${COLS.map(th).join('')}</tr></thead><tbody>
       ${rows.map(r => `<tr class="row s${numSt(r.status)}" data-id="${r.id}"><td>${fmtData(r.data_entrada)}</td><td><b>${esc(r.empresa)}</b></td><td>${esc(r.form)}</td><td>${fmtData(r.deadline)}</td><td>${esc(r.status)}</td><td>${esc(r.pagamento)}</td><td>${fmtData(r.data_pgto)}</td><td>${esc(r.bookkeeper)}</td><td>${fmtData(r.prazo)}</td><td>${tagSit(r)}</td><td>${esc(r.pendencia)}</td><td>${cobranca(r)}</td><td>${esc(r.contato)}</td></tr>`).join('')}
       </tbody></table></div>
     <div class="cards">${rows.map(r => `<div class="c s${numSt(r.status)}" data-id="${r.id}"><b>${esc(r.empresa)}</b><small>${esc(r.form)} · deadline ${fmtData(r.deadline)}</small><small>${esc(r.status) || 'sem status'} · ${esc(r.pagamento)}</small><small>${esc(r.bookkeeper)} ${tagSit(r)} ${r.enviar ? '<span class="tag t-env">ENVIAR</span>' : ''}</small></div>`).join('')}</div>`;
   document.getElementById('q').oninput = e => { S.busca = e.target.value; const p = e.target.selectionStart; lista(m, fin); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(p, p); };
-  document.getElementById('fs').onchange = e => { S.filtroStatus = e.target.value; lista(m, fin); };
-  document.getElementById('fb').onchange = e => { S.book = e.target.value; lista(m, fin); };
+  const lf = document.getElementById('lf'); if (lf) lf.onclick = () => { S.filt[tabKey(fin)] = {}; delete S.ord[tabKey(fin)]; lista(m, fin); };
+  document.getElementById('fm').onchange = e => { if (e.target.value) abreFiltro(e.target.value, null, fin, m); };
+  m.querySelectorAll('th[data-k]').forEach(t => t.onclick = ev => { ev.stopPropagation(); abreFiltro(t.dataset.k, t, fin, m); });
   m.querySelectorAll('[data-id]').forEach(el => el.onclick = () => formEmpresa(S.emp.find(x => x.id == el.dataset.id)));
+}
+
+function fechaPop() { document.getElementById('pop')?.remove(); document.removeEventListener('mousedown', foraPop, true); }
+function foraPop(e) { const p = document.getElementById('pop'); if (p && !p.contains(e.target)) fechaPop(); }
+
+function abreFiltro(k, anchor, fin, m) {
+  fechaPop();
+  const c = colDe(k), F = filtrosDe(fin), key = tabKey(fin);
+  const base = aplicaFiltros(S.emp.filter(r => !!r.finalizada === fin), F, k);
+  const vals = [...new Set(base.map(r => dispVal(r, c)).concat(F[k] ? [...F[k]] : []))].sort(cmpVals(c));
+  let sel = F[k] ? new Set(F[k]) : new Set(vals), visiveis = vals;
+  const p = document.createElement('div'); p.className = 'pop'; p.id = 'pop';
+  p.innerHTML = `<div class="pt">${c[1]}</div>
+    <button class="pi" data-s="asc">↑ Ordenar ${c[2] ? 'do mais antigo' : 'de A a Z'}</button>
+    <button class="pi" data-s="desc">↓ Ordenar ${c[2] ? 'do mais recente' : 'de Z a A'}</button><hr>
+    <input class="ps" placeholder="Pesquisar">
+    <label class="pc"><input type="checkbox" id="ptd"> (Selecionar tudo)</label>
+    <div class="pl"></div>
+    <div class="pa"><button class="btn sec" id="plp">Limpar filtro</button><button class="btn" id="pok">OK</button></div>`;
+  document.body.appendChild(p);
+  if (anchor && innerWidth > 760) { const r = anchor.getBoundingClientRect(); p.style.left = Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8)) + 'px'; p.style.top = Math.min(r.bottom + 2, innerHeight - p.offsetHeight - 8) + 'px'; }
+  else p.classList.add('mid');
+  const pl = p.querySelector('.pl'), ptd = p.querySelector('#ptd');
+  const desenhaLista = () => {
+    pl.innerHTML = visiveis.length ? visiveis.map((v, i) => `<label class="pc"><input type="checkbox" data-i="${i}" ${sel.has(v) ? 'checked' : ''}> ${esc(v)}</label>`).join('') : '<div class="pc">Nenhum valor</div>';
+    ptd.checked = visiveis.length > 0 && visiveis.every(v => sel.has(v));
+    pl.querySelectorAll('input').forEach(cb => cb.onchange = () => { const v = visiveis[cb.dataset.i]; cb.checked ? sel.add(v) : sel.delete(v); ptd.checked = visiveis.every(x => sel.has(x)); });
+  };
+  desenhaLista();
+  ptd.onchange = () => { visiveis.forEach(v => ptd.checked ? sel.add(v) : sel.delete(v)); desenhaLista(); };
+  p.querySelector('.ps').oninput = e => { const t = e.target.value.toLowerCase(); visiveis = vals.filter(v => v.toLowerCase().includes(t)); sel = new Set(t ? visiveis : (F[k] ? F[k] : vals)); desenhaLista(); };
+  p.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { S.ord[key] = { k, dir: b.dataset.s }; fechaPop(); lista(m, fin); });
+  p.querySelector('#plp').onclick = () => { delete F[k]; if (S.ord[key]?.k === k) delete S.ord[key]; fechaPop(); lista(m, fin); };
+  p.querySelector('#pok').onclick = () => { if (vals.every(v => sel.has(v))) delete F[k]; else F[k] = new Set(sel); fechaPop(); lista(m, fin); };
+  setTimeout(() => document.addEventListener('mousedown', foraPop, true), 0);
 }
 
 // ---------- Formulário de empresa ----------
