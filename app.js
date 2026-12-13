@@ -153,23 +153,14 @@ function desenhar() {
   const abas = [['lista', 'Lista'], ['painel', 'Painel'], ['fin', 'Finalizadas e canceladas']];
   if (S.perfil.is_admin) abas.push(['usuarios', 'Usuários' + (pend ? ` (${pend})` : '')], ['cfg', 'Configurações']);
   $app.innerHTML = `<header><h1>Controle de Anuais</h1>
-      <button class="btn" id="org" title="Reordena a lista pela data de pagamento">ORGANIZAR</button>
       <button class="btn" id="novo">+ Empresa</button><button class="btn" id="sair">Sair</button></header>
     <nav>${abas.map(([k, t]) => `<button data-a="${k}" class="${S.aba === k ? 'on' : ''}">${t}</button>`).join('')}</nav>
     <main id="main"></main>`;
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.aba = b.dataset.a; desenhar(); });
   document.getElementById('sair').onclick = () => sb.auth.signOut();
   document.getElementById('novo').onclick = () => formEmpresa(null);
-  document.getElementById('org').onclick = organizar;
   const m = document.getElementById('main');
   ({ lista: () => lista(m, false), fin: () => lista(m, true), painel: () => painel(m), usuarios: () => usuarios(m), cfg: () => config(m) })[S.aba]();
-}
-
-async function organizar() {
-  const b = document.getElementById('org'); b.disabled = true; b.textContent = 'Organizando...';
-  const { error } = await sb.rpc('organizar');
-  if (error) toast('Erro: ' + traduz(error.message)); else if (await carregarTudo()) toast('Lista organizada.');
-  desenhar();
 }
 
 const numSt = s => { const m = /^(\d+)\./.exec(s || ''); return m ? m[1] : '0'; };
@@ -319,7 +310,7 @@ function formEmpresa(r) {
     }
     if (res.error) return erro(traduz(res.error.message));
     fechar(); await carregarTudo();
-    if (!novo && (o.status !== r.status || o.pagamento !== r.pagamento)) await sb.rpc('organizar'), await carregarTudo();
+    // A ordem da lista é refeita pelo banco a cada cadastro ou mudança de STATUS, DATA PGTO ou FORM.
     desenhar(); toast('Salvo.');
   };
 }
