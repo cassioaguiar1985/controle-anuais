@@ -75,3 +75,7 @@ th.on{background:#d3e1f4}th.on .fi{color:var(--az2);font-weight:700}
 .pa{display:flex;gap:6px;justify-content:flex-end}
 .mob{display:none}
 @media(max-width:760px){.mob{display:block}}
+.kpi{cursor:pointer}
+.kpi:hover{box-shadow:0 2px 8px #0002}
+.li.clic{cursor:pointer}
+.li.clic:hover{background:#f4f7fb}

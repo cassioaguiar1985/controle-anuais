@@ -363,14 +363,43 @@ function painel(m) {
   const up = r => (r.situacao || '').toUpperCase();
   const atr = w.filter(r => up(r).startsWith('ATRAS')), vh = w.filter(r => up(r).startsWith('VENCE HOJE'));
   const cob = w.filter(r => r.enviar || (r.proxima_cobranca && r.proxima_cobranca <= h));
-  const por = (arr, f) => Object.entries(arr.reduce((a, r) => { const k = f(r) || '(vazio)'; a[k] = (a[k] || 0) + 1; return a; }, {})).sort((a, b) => a[0].localeCompare(b[0], 'pt', { numeric: true }));
+  const GR = [];
+  const grupo = (titulo, rows) => { GR.push({ titulo, rows }); return GR.length - 1; };
+  const kpi = (titulo, rows, cls = '') => `<div class="kpi ${cls}" data-gi="${grupo(titulo, rows)}"><b>${rows.length}</b>${titulo}</div>`;
+  const porLinhas = (rotulo, f) => {
+    const c = {};
+    w.forEach(r => { const k = f(r) || VAZIO; c[k] = (c[k] || 0) + 1; });
+    return Object.entries(c).sort((a, b) => a[0].localeCompare(b[0], 'pt', { numeric: true })).map(([k, v]) => {
+      const rows = w.filter(r => (f(r) || VAZIO) === k);
+      return `<div class="li clic" data-gi="${grupo(rotulo + ': ' + k, rows)}"><span>${esc(k)}</span><b>${v}</b></div>`;
+    }).join('');
+  };
   const li = rs => rs.length ? rs.map(r => `<div class="li" data-id="${r.id}" style="cursor:pointer"><span>${esc(r.empresa)}</span><span>${esc(r.bookkeeper)} ${tagSit(r)}</span></div>`).join('') : '<div class="li">Nada por aqui.</div>';
-  m.innerHTML = `<div class="kpis"><div class="kpi rd"><b>${atr.length}</b>Atrasados</div><div class="kpi"><b>${vh.length}</b>Vencem hoje</div><div class="kpi"><b>${cob.length}</b>Cobranças a fazer</div><div class="kpi"><b>${w.length}</b>Em andamento</div></div>
+  m.innerHTML = `<div class="kpis">${kpi('Atrasados', atr, 'rd')}${kpi('Vencem hoje', vh)}${kpi('Cobranças a fazer', cob)}${kpi('Em andamento', w)}</div>
    <div class="grid2"><div class="box"><h3>Atrasados</h3>${li(atr)}</div><div class="box"><h3>Vencem hoje</h3>${li(vh)}</div>
    <div class="box"><h3>Cobranças</h3>${cob.length ? cob.map(r => `<div class="li" data-id="${r.id}" style="cursor:pointer"><span>${esc(r.empresa)}</span><span>${cobranca(r)}</span></div>`).join('') : '<div class="li">Nada por aqui.</div>'}</div>
-   <div class="box"><h3>Por status</h3>${por(w, r => r.status).map(([k, v]) => `<div class="li"><span>${esc(k)}</span><b>${v}</b></div>`).join('')}</div>
-   <div class="box"><h3>Por bookkeeper</h3>${por(w, r => r.bookkeeper).map(([k, v]) => `<div class="li"><span>${esc(k)}</span><b>${v}</b></div>`).join('')}</div></div>`;
+   <div class="box"><h3>Por status</h3>${porLinhas('Status', r => r.status)}</div>
+   <div class="box"><h3>Por bookkeeper</h3>${porLinhas('Bookkeeper', r => r.bookkeeper)}</div></div>`;
+  m.querySelectorAll('[data-gi]').forEach(el => el.onclick = () => listaGrupo(GR[el.dataset.gi].titulo, GR[el.dataset.gi].rows));
   m.querySelectorAll('[data-id]').forEach(el => el.onclick = () => formEmpresa(S.emp.find(x => x.id == el.dataset.id)));
+}
+
+// Lista de empresas de um card/linha do Painel. Clicar numa empresa abre o cadastro.
+function listaGrupo(titulo, rows) {
+  fechaPop();
+  document.querySelectorAll('.modal').forEach(x => x.remove());
+  const d = document.createElement('div'); d.className = 'modal';
+  d.innerHTML = `<div class="mc"><h2>${esc(titulo)} <span style="color:var(--mut);font-size:15px">(${rows.length})</span></h2>
+    <div class="tw" style="max-height:62vh"><table><thead><tr><th>Empresa</th><th>Form</th><th>Deadline</th><th>Status</th><th>Pagamento</th><th>Bookkeeper</th><th>Situação</th><th>Próx. cobrança</th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="row" data-id="${r.id}" ${css(corLinha(r))}><td><b>${esc(r.empresa)}</b></td><td>${esc(r.form)}</td><td>${fmtData(r.deadline)}</td><td>${esc(r.status)}</td><td>${esc(r.pagamento)}</td><td>${esc(r.bookkeeper)}</td><td>${tagSit(r)}</td><td>${cobranca(r)}</td></tr>`).join('') || '<tr><td colspan="8">Nenhuma empresa.</td></tr>'}
+    </tbody></table></div>
+    <div class="cards" style="max-height:62vh;overflow:auto">${rows.map(r => `<div class="c" data-id="${r.id}" ${css(corLinha(r))}><b>${esc(r.empresa)}</b><small>${esc(r.form)} · ${esc(r.status) || 'sem status'}</small><small>${esc(r.bookkeeper)} ${tagSit(r)}</small></div>`).join('') || '<div class="c">Nenhuma empresa.</div>'}</div>
+    <div class="acts"><button class="btn sec" id="fx">Fechar</button></div></div>`;
+  document.body.appendChild(d);
+  const fechar = () => d.remove();
+  d.querySelector('#fx').onclick = fechar;
+  d.onclick = e => { if (e.target === d) fechar(); };
+  d.querySelectorAll('[data-id]').forEach(el => el.onclick = () => { fechar(); formEmpresa(S.emp.find(x => x.id == el.dataset.id)); });
 }
 
 // ---------- Usuários (admin) ----------
