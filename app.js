@@ -144,21 +144,24 @@ async function carregarTudo() {
   l.data.forEach(x => (S.listas[x.tipo] ||= []).push(x.valor));
   S.cfg = c.data || {};
   S.perfis = p.data || [];
+  S.convites = [];
+  if (S.perfil.is_admin) { const cv = await sb.from('convites').select('*').order('criado_em'); S.convites = cv.data || []; }
   return true;
 }
 
 // ---------- Interface ----------
+const pode = () => ['admin', 'editor'].includes(S.perfil?.papel); // administrador ou editor cadastram e alteram empresas
 function desenhar() {
   const pend = S.perfis.filter(p => p.status === 'pendente').length;
   const abas = [['lista', 'Lista'], ['painel', 'Painel'], ['fin', 'Finalizadas e canceladas']];
   if (S.perfil.is_admin) abas.push(['usuarios', 'Usuários' + (pend ? ` (${pend})` : '')], ['cfg', 'Configurações']);
   $app.innerHTML = `<header><h1>Controle de Anuais</h1>
-      <button class="btn" id="novo">+ Empresa</button><button class="btn" id="sair">Sair</button></header>
+      ${pode() ? '<button class="btn" id="novo">+ Empresa</button>' : ''}<button class="btn" id="sair">Sair</button></header>
     <nav>${abas.map(([k, t]) => `<button data-a="${k}" class="${S.aba === k ? 'on' : ''}">${t}</button>`).join('')}</nav>
     <main id="main"></main>`;
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.aba = b.dataset.a; desenhar(); });
   document.getElementById('sair').onclick = () => sb.auth.signOut();
-  document.getElementById('novo').onclick = () => formEmpresa(null);
+  const nv = document.getElementById('novo'); if (nv) nv.onclick = () => formEmpresa(null);
   const m = document.getElementById('main');
   ({ lista: () => lista(m, false), fin: () => lista(m, true), painel: () => painel(m), usuarios: () => usuarios(m), cfg: () => config(m) })[S.aba]();
 }
@@ -327,6 +330,11 @@ function formEmpresa(r) {
   document.body.appendChild(d);
   const fechar = () => d.remove();
   d.querySelector('#cx').onclick = fechar;
+  if (!pode()) { // perfil de consulta: só visualiza
+    d.querySelectorAll('.fg input, .fg select, .fg textarea').forEach(x => x.disabled = true);
+    d.querySelector('#sv')?.remove();
+    d.querySelector('h2').insertAdjacentHTML('afterend', '<p class="msg" style="margin:0 0 8px">Somente leitura: seu perfil é de consulta.</p>');
+  }
   d.onclick = e => { if (e.target === d) fechar(); };
   const del = d.querySelector('#del'); // só administradores veem o botão (e o banco só aceita deles)
   if (del) del.onclick = async () => {
@@ -403,11 +411,63 @@ function listaGrupo(titulo, rows) {
 }
 
 // ---------- Usuários (admin) ----------
+// ---------- Usuários (admin): cadastro e perfis ----------
+const PAPEL_NOME = { admin: 'Administrador', editor: 'Editor', consulta: 'Consulta' };
+let msgCad = '';
+const selPapel = (attr, atual, id = '') => `<select ${id ? `id="${id}"` : ''} ${attr}>${Object.entries(PAPEL_NOME).map(([v, t]) => `<option value="${v}" ${v === atual ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+
 function usuarios(m) {
-  m.innerHTML = `<div class="box"><h3>Usuários</h3>${S.perfis.map(p => `<div class="li" style="align-items:center;flex-wrap:wrap"><span><b>${esc(p.nome || '(sem nome)')}</b><br><small>${esc(p.email)} · <span class="tag">${esc(p.status)}</span>${p.is_admin ? ' <span class="tag">admin</span>' : ''}</small></span>
-    <span style="display:flex;gap:6px">${p.id === S.user.id ? '' : `${p.status !== 'aprovado' ? `<button class="btn ok" data-a="aprovado" data-u="${p.id}">Aprovar</button>` : ''}${p.status !== 'recusado' ? `<button class="btn rd" data-a="recusado" data-u="${p.id}">${p.status === 'aprovado' ? 'Bloquear' : 'Recusar'}</button>` : ''}`}</span></div>`).join('')}</div>`;
+  const convs = S.convites || [];
+  m.innerHTML = `<div class="grid2">
+    <div class="box"><h3>Cadastrar novo usuário</h3>
+      <label>Nome</label><input id="cn" placeholder="Nome da pessoa">
+      <label>E-mail</label><input id="ce" type="email" placeholder="o e-mail que ela vai usar">
+      <label>Perfil</label>${selPapel('', 'editor', 'cp')}
+      <button class="btn full" id="cad">Cadastrar</button>
+      ${msgCad ? `<div class="msg ok">${esc(msgCad)}</div>` : ''}
+      ${convs.length ? `<h3 style="margin-top:14px">Aguardando primeiro acesso</h3>${convs.map(c => `<div class="li" style="align-items:center"><span><b>${esc(c.nome) || '(sem nome)'}</b><br><small>${esc(c.email)} · ${PAPEL_NOME[c.papel]}</small></span><button class="btn rd" data-rc="${esc(c.email)}">Cancelar</button></div>`).join('')}` : ''}
+    </div>
+    <div class="box"><h3>Perfis de acesso</h3>
+      <div class="li"><span><b>Administrador</b></span><span>tudo, inclusive usuários e configurações</span></div>
+      <div class="li"><span><b>Editor</b></span><span>cadastra e altera empresas</span></div>
+      <div class="li"><span><b>Consulta</b></span><span>só visualiza</span></div>
+      <p style="margin-top:10px;color:var(--mut);font-size:13px">Para cadastrar: informe o e-mail e o perfil. Envie à pessoa o link do sistema. Ao criar a conta com esse e-mail, ela já entra liberada.</p>
+    </div>
+  </div>
+  <div class="box" style="margin-top:12px"><h3>Usuários</h3>${S.perfis.map(p => `<div class="li" style="align-items:center;flex-wrap:wrap">
+    <span><b>${esc(p.nome || '(sem nome)')}</b><br><small>${esc(p.email)} · <span class="tag">${esc(p.status)}</span></small></span>
+    <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${p.id === S.user.id ? `<span class="tag">${PAPEL_NOME[p.papel]} (você)</span>` : `${selPapel(`data-p="${p.id}"`, p.papel)}
+      ${p.status !== 'aprovado' ? `<button class="btn ok" data-a="aprovado" data-u="${p.id}">Aprovar</button>` : ''}${p.status !== 'recusado' ? `<button class="btn rd" data-a="recusado" data-u="${p.id}">${p.status === 'aprovado' ? 'Bloquear' : 'Recusar'}</button>` : ''}`}</span></div>`).join('')}</div>`;
+
+  document.getElementById('cad').onclick = async () => {
+    const nome = document.getElementById('cn').value.trim(), email = document.getElementById('ce').value.trim().toLowerCase(), papel = document.getElementById('cp').value;
+    if (!email) return toast('Informe o e-mail.');
+    const ja = S.perfis.find(p => p.email.toLowerCase() === email);
+    if (ja) {
+      const { error } = await sb.from('perfis').update({ status: 'aprovado', papel }).eq('id', ja.id);
+      if (error) return toast(traduz(error.message));
+      msgCad = `${email} já tinha conta. Acesso liberado como ${PAPEL_NOME[papel]}.`;
+    } else {
+      const { error } = await sb.from('convites').upsert({ email, nome, papel }, { onConflict: 'email' });
+      if (error) return toast(traduz(error.message));
+      msgCad = `Pronto. Peça para ${email} criar a conta em ${URL_APP()} usando este e-mail. Ao criar, ela já entra como ${PAPEL_NOME[papel]}.`;
+    }
+    await carregarTudo(); desenhar();
+  };
+  m.querySelectorAll('[data-rc]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('convites').delete().eq('email', b.dataset.rc);
+    if (error) return toast(traduz(error.message));
+    msgCad = ''; await carregarTudo(); desenhar(); toast('Convite cancelado.');
+  });
+  m.querySelectorAll('select[data-p]').forEach(s => s.onchange = async () => {
+    const { error } = await sb.from('perfis').update({ papel: s.value }).eq('id', s.dataset.p);
+    if (error) return toast(traduz(error.message));
+    await carregarTudo(); desenhar(); toast('Perfil alterado.');
+  });
   m.querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
-    const { error } = await sb.from('perfis').update({ status: b.dataset.a }).eq('id', b.dataset.u);
+    const patch = { status: b.dataset.a };
+    if (b.dataset.a === 'aprovado') patch.papel = m.querySelector(`select[data-p="${b.dataset.u}"]`).value;
+    const { error } = await sb.from('perfis').update(patch).eq('id', b.dataset.u);
     if (error) return toast(traduz(error.message));
     await carregarTudo(); desenhar(); toast('Atualizado.');
   });
