@@ -197,13 +197,55 @@ const tabKey = fin => fin ? 'f' : 'l';
 const filtrosDe = fin => (S.filt[tabKey(fin)] ||= {});
 const aplicaFiltros = (rows, F, exceto) => rows.filter(r => Object.entries(F).every(([k, set]) => k === exceto || set.has(dispVal(r, colDe(k)))));
 
+// ---------- Cores: mesmas regras de formatação condicional da planilha (a primeira regra que bate vence) ----------
+const LINHA = '*';
+const st = r => numSt(r.status);
+const COR = (bg, cor, b) => ({ bg, cor, b });
+const REGRAS = [
+  [['pagamento'], r => r.pagamento === 'AGUARDANDO PAGAMENTO', COR('#F4CCCC', '#990000', 1)],
+  [['pagamento'], r => r.pagamento === 'NÃO LANÇAR', COR('#F4CCCC', '#990000', 1)],
+  [['situacao'], r => r.situacao === 'VENCE HOJE', COR('#FFD966', '', 1)],
+  [['situacao'], r => (r.situacao || '').startsWith('ATRASADO'), COR('#E06666', '#FFFFFF', 1)],
+  [['pendencia'], r => r.pendencia === 'FINANCEIRO: COBRAR OU NÃO?', COR('#FCE5CD', '#B45F06', 1)],
+  [['pendencia'], r => r.pendencia && r.pendencia !== 'RESOLVIDA', COR('#FFF2CC', '', 0)],
+  [['proxima_cobranca', 'contato'], r => !r.enviar && r.proxima_cobranca && r.proxima_cobranca <= hoje(), COR('#E06666', '#FFFFFF', 1)],
+  [['proxima_cobranca', 'contato'], r => r.enviar, COR('#FF9900', '', 1)],
+  [LINHA, r => st(r) === '11', COR('#FF0000', '#FFFFFF', 1)],
+  [['pagamento'], r => r.pagamento === 'NÃO PAGO', COR('#F4CCCC', '#990000', 1)],
+  [['pagamento'], r => (r.pagamento || '').startsWith('LIBERADO SEM PGT'), COR('#FCE5CD', '#B45F06', 1)],
+  [LINHA, r => st(r) === '1', COR('#00FFFF', '', 1)],
+  [LINHA, r => st(r) === '2', COR('#E06666', '', 1)],
+  [LINHA, r => st(r) === '3', COR('#FFFF00', '', 1)],
+  [LINHA, r => st(r) === '4', COR('#CFE2F3', '', 1)],
+  [LINHA, r => st(r) === '5', COR('#93C47D', '', 1)],
+  [LINHA, r => st(r) === '9', COR('#EFEFEF', '', 1)],
+  [['pagamento'], r => r.pagamento === 'PARCIAL', COR('#FFF2CC', '', 0)],
+  [['pagamento'], r => r.pagamento === 'PAGO TOTAL' || r.pagamento === 'LIBERADO PELO FINANCEIRO', COR('#D9EAD3', '', 0)],
+  [['situacao'], r => (r.situacao || '').startsWith('FALTA'), COR('#D9EAD3', '', 0)],
+  [['situacao'], r => r.situacao === 'CONCLUÍDO COM ATRASO', COR('#FCE5CD', '', 0)],
+  [['pendencia'], r => r.pendencia === 'RESOLVIDA', COR('', '#999999', 0)],
+  [LINHA, r => st(r) === '8', COR('#FF9900', '', 0)],
+  [LINHA, r => st(r) === '10', COR('#F4CCCC', '#990000', 1)],
+  [LINHA, r => st(r) === '6', COR('#B4A7D6', '', 1)],
+  [LINHA, r => st(r) === '7', COR('#A2C4C9', '', 1)],
+  [['empresa'], (r, dup) => dup.has((r.empresa || '').trim().toUpperCase()), COR('#B7E1CD', '', 0)]
+];
+function corCelula(r, k, dup) {
+  for (const [cols, teste, c] of REGRAS) if ((cols === LINHA || cols.includes(k)) && teste(r, dup)) return c;
+  return null;
+}
+const css = c => c ? `style="${c.bg ? 'background:' + c.bg + ';' : ''}${c.cor ? 'color:' + c.cor + ';' : ''}${c.b ? 'font-weight:700;' : ''}"` : '';
+const corLinha = r => { for (const [cols, teste, c] of REGRAS) if (cols === LINHA && teste(r, new Set())) return c; return null; };
+const duplicadas = rows => { const n = {}; rows.forEach(r => { const k = (r.empresa || '').trim().toUpperCase(); if (k) n[k] = (n[k] || 0) + 1; }); return new Set(Object.keys(n).filter(k => n[k] > 1)); };
+const textoCelula = (r, k) => k === 'situacao' ? esc(r.situacao) : k === 'proxima_cobranca' ? (r.enviar ? 'ENVIAR' : fmtData(r.proxima_cobranca)) : k === 'empresa' ? esc(r.empresa) : colDe(k)[2] ? fmtData(r[k]) : esc(r[k]);
+
 function lista(m, fin) {
   const base = S.emp.filter(r => !!r.finalizada === fin);
   const F = filtrosDe(fin), ord = S.ord[tabKey(fin)];
   const q = S.busca.toLowerCase();
   let rows = aplicaFiltros(base, F).filter(r => !q || [r.empresa, r.contato, r.email, r.pendencia, r.descricao].some(x => (x || '').toLowerCase().includes(q)));
   if (ord) { const c = colDe(ord.k), cmp = cmpVals(c); rows = rows.slice().sort((a, b) => { const va = dispVal(a, c), vb = dispVal(b, c); if (va === VAZIO || vb === VAZIO) return cmp(va, vb); return ord.dir === 'desc' ? cmp(vb, va) : cmp(va, vb); }); }
-  const nF = Object.keys(F).length;
+  const nF = Object.keys(F).length, dup = duplicadas(base);
   const th = c => { const on = F[c[0]] || ord?.k === c[0]; const ic = (ord?.k === c[0] ? (ord.dir === 'asc' ? '↑' : '↓') : '') + (F[c[0]] ? '⧩' : '▾'); return `<th class="fth ${on ? 'on' : ''}" data-k="${c[0]}" title="Filtrar / ordenar">${c[1]}<span class="fi">${ic}</span></th>`; };
   m.innerHTML = `<div class="bar">
       <input id="q" placeholder="Buscar empresa, contato, e-mail..." value="${esc(S.busca)}">
@@ -211,9 +253,9 @@ function lista(m, fin) {
       ${nF || ord ? `<button class="btn sec" id="lf">Limpar filtros${nF ? ` (${nF})` : ''}</button>` : ''}
       <span style="align-self:center;color:var(--mut)">${rows.length} de ${base.length}</span></div>
     <div class="tw" style="max-height:calc(100vh - 190px)"><table><thead><tr>${COLS.map(th).join('')}</tr></thead><tbody>
-      ${rows.map(r => `<tr class="row s${numSt(r.status)}" data-id="${r.id}"><td>${fmtData(r.data_entrada)}</td><td><b>${esc(r.empresa)}</b></td><td>${esc(r.form)}</td><td>${fmtData(r.deadline)}</td><td>${esc(r.status)}</td><td>${esc(r.pagamento)}</td><td>${fmtData(r.data_pgto)}</td><td>${esc(r.bookkeeper)}</td><td>${fmtData(r.prazo)}</td><td>${tagSit(r)}</td><td>${esc(r.pendencia)}</td><td>${cobranca(r)}</td><td>${esc(r.contato)}</td></tr>`).join('')}
+      ${rows.map(r => `<tr class="row" data-id="${r.id}">${COLS.map(c => `<td ${css(corCelula(r, c[0], dup))}>${textoCelula(r, c[0])}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div>
-    <div class="cards">${rows.map(r => `<div class="c s${numSt(r.status)}" data-id="${r.id}"><b>${esc(r.empresa)}</b><small>${esc(r.form)} · deadline ${fmtData(r.deadline)}</small><small>${esc(r.status) || 'sem status'} · ${esc(r.pagamento)}</small><small>${esc(r.bookkeeper)} ${tagSit(r)} ${r.enviar ? '<span class="tag t-env">ENVIAR</span>' : ''}</small></div>`).join('')}</div>`;
+    <div class="cards">${rows.map(r => `<div class="c" data-id="${r.id}" ${css(corLinha(r))}><b>${esc(r.empresa)}</b><small>${esc(r.form)} · deadline ${fmtData(r.deadline)}</small><small>${esc(r.status) || 'sem status'} · ${esc(r.pagamento)}</small><small>${esc(r.bookkeeper)} ${tagSit(r)} ${r.enviar ? '<span class="tag t-env">ENVIAR</span>' : ''}</small></div>`).join('')}</div>`;
   document.getElementById('q').oninput = e => { S.busca = e.target.value; const p = e.target.selectionStart; lista(m, fin); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(p, p); };
   const lf = document.getElementById('lf'); if (lf) lf.onclick = () => { S.filt[tabKey(fin)] = {}; delete S.ord[tabKey(fin)]; lista(m, fin); };
   document.getElementById('fm').onchange = e => { const k = e.target.value; e.target.value = ''; if (k) abreFiltro(k, null, fin, m); }; // volta ao início para poder escolher a mesma coluna de novo
