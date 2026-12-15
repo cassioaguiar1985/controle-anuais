@@ -437,7 +437,8 @@ function usuarios(m) {
   <div class="box" style="margin-top:12px"><h3>Usuários</h3>${S.perfis.map(p => `<div class="li" style="align-items:center;flex-wrap:wrap">
     <span><b>${esc(p.nome || '(sem nome)')}</b><br><small>${esc(p.email)} · <span class="tag">${esc(p.status)}</span></small></span>
     <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${p.id === S.user.id ? `<span class="tag">${PAPEL_NOME[p.papel]} (você)</span>` : `${selPapel(`data-p="${p.id}"`, p.papel)}
-      ${p.status !== 'aprovado' ? `<button class="btn ok" data-a="aprovado" data-u="${p.id}">Aprovar</button>` : ''}${p.status !== 'recusado' ? `<button class="btn rd" data-a="recusado" data-u="${p.id}">${p.status === 'aprovado' ? 'Bloquear' : 'Recusar'}</button>` : ''}`}</span></div>`).join('')}</div>`;
+      ${p.status !== 'aprovado' ? `<button class="btn ok" data-a="aprovado" data-u="${p.id}">Aprovar</button>` : ''}${p.status !== 'recusado' ? `<button class="btn rd" data-a="recusado" data-u="${p.id}">${p.status === 'aprovado' ? 'Bloquear' : 'Recusar'}</button>` : ''}
+      <button class="btn rd" data-x="${p.id}" data-nome="${esc(p.nome || p.email)}">Excluir</button>`}</span></div>`).join('')}</div>`;
 
   document.getElementById('cad').onclick = async () => {
     const nome = document.getElementById('cn').value.trim(), email = document.getElementById('ce').value.trim().toLowerCase(), papel = document.getElementById('cp').value;
@@ -463,6 +464,12 @@ function usuarios(m) {
     const { error } = await sb.from('perfis').update({ papel: s.value }).eq('id', s.dataset.p);
     if (error) return toast(traduz(error.message));
     await carregarTudo(); desenhar(); toast('Perfil alterado.');
+  });
+  m.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Excluir o usuário ${b.dataset.nome}? Ele perde o acesso e precisará de novo convite para voltar.`)) return;
+    const { error } = await sb.rpc('excluir_usuario', { alvo: b.dataset.x });
+    if (error) return toast(traduz(error.message));
+    await carregarTudo(); desenhar(); toast('Usuário excluído.');
   });
   m.querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
     const patch = { status: b.dataset.a };
