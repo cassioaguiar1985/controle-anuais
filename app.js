@@ -180,7 +180,7 @@ function cobranca(r) {
 
 // ---------- Lista com filtros por coluna (estilo Excel) ----------
 const COLS = [
-  ['data_entrada', 'Entrada', 'd'], ['empresa', 'Empresa'], ['form', 'Form'], ['deadline', 'Deadline', 'd'], ['status', 'Status'],
+  ['data_entrada', 'Entrada', 'd'], ['empresa', 'Empresa'], ['form', 'Form'], ['deadline', 'Deadline', 'd'], ['annual_report', 'Annual report'], ['status', 'Status'],
   ['pagamento', 'Pagamento'], ['data_pgto', 'Data pgto', 'd'], ['bookkeeper', 'Bookkeeper'], ['prazo', 'Prazo', 'd'], ['situacao', 'Situação'],
   ['pendencia', 'Pendência'], ['proxima_cobranca', 'Próx. cobrança', 'c'], ['contato', 'Contato']
 ];
@@ -371,9 +371,11 @@ function painel(m) {
   const up = r => (r.situacao || '').toUpperCase();
   const atr = w.filter(r => up(r).startsWith('ATRAS')), vh = w.filter(r => up(r).startsWith('VENCE HOJE'));
   const cob = w.filter(r => r.enviar || (r.proxima_cobranca && r.proxima_cobranca <= h));
+  const arPend = r => String(r.annual_report ?? '').trim().toUpperCase().startsWith('PEND');
+  const ar = w.filter(arPend);
   const GR = [];
-  const grupo = (titulo, rows) => { GR.push({ titulo, rows }); return GR.length - 1; };
-  const kpi = (titulo, rows, cls = '') => `<div class="kpi ${cls}" data-gi="${grupo(titulo, rows)}"><b>${rows.length}</b>${titulo}</div>`;
+  const grupo = (titulo, rows, filtro = false) => { GR.push({ titulo, rows, filtro }); return GR.length - 1; };
+  const kpi = (titulo, rows, cls = '', filtro = false) => `<div class="kpi ${cls}" data-gi="${grupo(titulo, rows, filtro)}"><b>${rows.length}</b>${titulo}</div>`;
   const porLinhas = (rotulo, f) => {
     const c = {};
     w.forEach(r => { const k = f(r) || VAZIO; c[k] = (c[k] || 0) + 1; });
@@ -383,17 +385,18 @@ function painel(m) {
     }).join('');
   };
   const li = rs => rs.length ? rs.map(r => `<div class="li" data-id="${r.id}" style="cursor:pointer"><span>${esc(r.empresa)}</span><span>${esc(r.bookkeeper)} ${tagSit(r)}</span></div>`).join('') : '<div class="li">Nada por aqui.</div>';
-  m.innerHTML = `<div class="kpis">${kpi('Atrasados', atr, 'rd')}${kpi('Vencem hoje', vh)}${kpi('Cobranças a fazer', cob)}${kpi('Em andamento', w)}</div>
+  m.innerHTML = `<div class="kpis">${kpi('Atrasados', atr, 'rd')}${kpi('Vencem hoje', vh)}${kpi('Cobranças a fazer', cob)}${kpi('Annual report pendente', ar, '', true)}${kpi('Em andamento', w)}</div>
    <div class="grid2"><div class="box"><h3>Atrasados</h3>${li(atr)}</div><div class="box"><h3>Vencem hoje</h3>${li(vh)}</div>
+   <div class="box"><h3>Annual report pendente (${ar.length})</h3>${li(ar)}</div>
    <div class="box"><h3>Cobranças</h3>${cob.length ? cob.map(r => `<div class="li" data-id="${r.id}" style="cursor:pointer"><span>${esc(r.empresa)}</span><span>${cobranca(r)}</span></div>`).join('') : '<div class="li">Nada por aqui.</div>'}</div>
    <div class="box"><h3>Por status</h3>${porLinhas('Status', r => r.status)}</div>
    <div class="box"><h3>Por bookkeeper</h3>${porLinhas('Bookkeeper', r => r.bookkeeper)}</div></div>`;
-  m.querySelectorAll('[data-gi]').forEach(el => el.onclick = () => listaGrupo(GR[el.dataset.gi].titulo, GR[el.dataset.gi].rows));
+  m.querySelectorAll('[data-gi]').forEach(el => el.onclick = () => { const g = GR[el.dataset.gi]; listaGrupo(g.titulo, g.rows, g.filtro); });
   m.querySelectorAll('[data-id]').forEach(el => el.onclick = () => formEmpresa(S.emp.find(x => x.id == el.dataset.id)));
 }
 
 // Lista de empresas de um card/linha do Painel. Clicar numa empresa abre o cadastro.
-function listaGrupo(titulo, rows) {
+function listaGrupo(titulo, rows, filtro = false) {
   fechaPop();
   document.querySelectorAll('.modal').forEach(x => x.remove());
   const d = document.createElement('div'); d.className = 'modal';
@@ -402,10 +405,16 @@ function listaGrupo(titulo, rows) {
     ${rows.map(r => `<tr class="row" data-id="${r.id}" ${css(corLinha(r))}><td><b>${esc(r.empresa)}</b></td><td>${esc(r.form)}</td><td>${fmtData(r.deadline)}</td><td>${esc(r.status)}</td><td>${esc(r.pagamento)}</td><td>${esc(r.bookkeeper)}</td><td>${tagSit(r)}</td><td>${cobranca(r)}</td></tr>`).join('') || '<tr><td colspan="8">Nenhuma empresa.</td></tr>'}
     </tbody></table></div>
     <div class="cards" style="max-height:62vh;overflow:auto">${rows.map(r => `<div class="c" data-id="${r.id}" ${css(corLinha(r))}><b>${esc(r.empresa)}</b><small>${esc(r.form)} · ${esc(r.status) || 'sem status'}</small><small>${esc(r.bookkeeper)} ${tagSit(r)}</small></div>`).join('') || '<div class="c">Nenhuma empresa.</div>'}</div>
-    <div class="acts"><button class="btn sec" id="fx">Fechar</button></div></div>`;
+    <div class="acts">${filtro ? '<button class="btn" id="ff">Filtrar na lista</button>' : ''}<button class="btn sec" id="fx">Fechar</button></div></div>`;
   document.body.appendChild(d);
   const fechar = () => d.remove();
   d.querySelector('#fx').onclick = fechar;
+  if (filtro) d.querySelector('#ff').onclick = () => {
+    // Abre a aba Lista já filtrada pela coluna Annual report com os mesmos valores pendentes.
+    const vals = new Set(rows.map(r => dispVal(r, colDe('annual_report'))));
+    S.filt[tabKey(false)] = { annual_report: vals }; delete S.ord[tabKey(false)];
+    fechar(); S.aba = 'lista'; desenhar();
+  };
   d.onclick = e => { if (e.target === d) fechar(); };
   d.querySelectorAll('[data-id]').forEach(el => el.onclick = () => { fechar(); formEmpresa(S.emp.find(x => x.id == el.dataset.id)); });
 }
