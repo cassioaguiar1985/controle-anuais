@@ -23,7 +23,13 @@ header .btn{background:#ffffff26;padding:7px 11px}
 nav{display:flex;gap:4px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--bd);padding:6px 10px;position:sticky;top:52px;z-index:4}
 nav button{border:0;background:none;padding:8px 12px;border-radius:8px;cursor:pointer;white-space:nowrap;color:var(--mut);font-weight:600}
 nav button.on{background:var(--az);color:#fff}
-main{padding:12px;max-width:1500px;margin:auto}
+main{padding:8px;max-width:none;margin:0 auto}
+/* Tabela da Lista: ocupa a tela toda e quebra o texto dentro da célula para caber mais colunas */
+table.tl{width:100%;table-layout:auto}
+table.tl th,table.tl td{padding:5px 6px;font-size:12px;white-space:normal;word-break:break-word;vertical-align:top}
+table.tl th{white-space:nowrap}
+table.tl td:nth-child(2){min-width:140px}
+table.tl td:not(:nth-child(2)){white-space:nowrap}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 .bar input,.bar select{flex:1;min-width:150px;width:auto}
 .tw{overflow:auto;background:#fff;border:1px solid var(--bd);border-radius:10px}

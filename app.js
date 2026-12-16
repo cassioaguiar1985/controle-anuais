@@ -255,7 +255,7 @@ function lista(m, fin) {
       <select id="fm" class="mob"><option value="">Filtrar por coluna...</option>${COLS.map(c => `<option value="${c[0]}">${c[1]}${F[c[0]] ? ' (filtrado)' : ''}</option>`).join('')}</select>
       ${nF || ord ? `<button class="btn sec" id="lf">Limpar filtros${nF ? ` (${nF})` : ''}</button>` : ''}
       <span style="align-self:center;color:var(--mut)">${rows.length} de ${base.length}</span></div>
-    <div class="tw" style="max-height:calc(100vh - 190px)"><table><thead><tr>${COLS.map(th).join('')}</tr></thead><tbody>
+    <div class="tw" style="max-height:calc(100vh - 190px)"><table class="tl"><thead><tr>${COLS.map(th).join('')}</tr></thead><tbody>
       ${rows.map(r => `<tr class="row" data-id="${r.id}">${COLS.map(c => `<td ${css(corCelula(r, c[0], dup))}>${textoCelula(r, c[0])}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div>
     <div class="cards">${rows.map(r => `<div class="c" data-id="${r.id}" ${css(corLinha(r))}><b>${esc(r.empresa)}</b><small>${esc(r.form)} · deadline ${fmtData(r.deadline)}</small><small>${esc(r.status) || 'sem status'} · ${esc(r.pagamento)}</small><small>${esc(r.bookkeeper)} ${tagSit(r)} ${r.enviar ? '<span class="tag t-env">ENVIAR</span>' : ''}</small></div>`).join('')}</div>`;
