@@ -85,3 +85,7 @@ th.on{background:#d3e1f4}th.on .fi{color:var(--az2);font-weight:700}
 .kpi:hover{box-shadow:0 2px 8px #0002}
 .li.clic{cursor:pointer}
 .li.clic:hover{background:#f4f7fb}
+/* Subabas (Usuários | Permissões) */
+.sub{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+.sub button{border:1px solid var(--bd);background:#fff;padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600;color:var(--mut)}
+.sub button.on{background:var(--az);color:#fff;border-color:var(--az)}

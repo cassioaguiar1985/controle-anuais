@@ -3,7 +3,7 @@ const SB_URL = 'https://rykiniuhmtgwrudxybog.supabase.co';
 const SB_KEY = 'sb_publishable_NQ2JFeZWkXSCO6YurDM4Tw_bXqaBlvm'; // chave pública (segura: o acesso é controlado por RLS)
 const sb = supabase.createClient(SB_URL, SB_KEY);
 const $app = document.getElementById('app');
-const S = { user: null, perfil: null, aba: 'lista', emp: [], listas: {}, cfg: {}, perfis: [], busca: '', filt: {}, ord: {} };
+const S = { user: null, perfil: null, aba: 'lista', emp: [], listas: {}, cfg: {}, perfis: [], busca: '', filt: {}, ord: {}, permCat: [], papelPerm: [], subUsr: 'usuarios' };
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmtData = d => { if (!d) return ''; const [y, m, dd] = String(d).split('-'); return `${m}/${dd}/${y}`; };
@@ -131,13 +131,16 @@ async function todasEmpresas() {
 
 // Devolve true se carregou tudo; em caso de erro mostra a mensagem e devolve false.
 async function carregarTudo() {
-  const [e, l, c, p] = await Promise.all([
+  const [e, l, c, p, pc, pp] = await Promise.all([
     todasEmpresas(),
     sb.from('listas').select('*').order('ordem'),
     sb.from('configuracoes').select('*').eq('id', 1).maybeSingle(),
-    S.perfil.is_admin ? sb.from('perfis').select('*').order('criado_em', { ascending: false }) : Promise.resolve({ data: [] })
+    S.perfil.is_admin ? sb.from('perfis').select('*').order('criado_em', { ascending: false }) : Promise.resolve({ data: [] }),
+    sb.from('permissoes').select('*').order('ordem'),
+    sb.from('papel_permissoes').select('*')
   ]);
-  const err = e.error || l.error || c.error || p.error;
+  const err = e.error || l.error || c.error || p.error || pc.error || pp.error;
+  S.permCat = pc.data || []; S.papelPerm = pp.data || [];
   if (err) { if (S.emp.length) toast('Erro ao carregar: ' + traduz(err.message)); else telaErro(traduz(err.message)); return false; }
   S.emp = e.data;
   S.listas = {};
@@ -150,20 +153,23 @@ async function carregarTudo() {
 }
 
 // ---------- Interface ----------
-const pode = () => ['admin', 'editor'].includes(S.perfil?.papel); // administrador ou editor cadastram e alteram empresas
+// Vê se o perfil do usuário tem a permissão (ex.: 'criar_empresas'). Administrador tem tudo.
+function pode(permissao) {
+  return !!S.perfil?.is_admin || S.papelPerm.some(x => x.papel === S.perfil?.papel && x.permissao === permissao);
+}
 function desenhar() {
   const pend = S.perfis.filter(p => p.status === 'pendente').length;
   const abas = [['lista', 'Lista'], ['painel', 'Painel'], ['fin', 'Finalizadas e canceladas']];
-  if (S.perfil.is_admin) abas.push(['usuarios', 'Usuários' + (pend ? ` (${pend})` : '')], ['cfg', 'Configurações']);
+  if (S.perfil.is_admin) abas.push(['usuarios', 'Usuários' + (pend ? ` (${pend})` : '')], ['logs', 'Logs'], ['cfg', 'Configurações']);
   $app.innerHTML = `<header><h1>Controle de Anuais</h1>
-      ${pode() ? '<button class="btn" id="novo">+ Empresa</button>' : ''}<button class="btn" id="sair">Sair</button></header>
+      ${pode('criar_empresas') ? '<button class="btn" id="novo">+ Empresa</button>' : ''}<button class="btn" id="sair">Sair</button></header>
     <nav>${abas.map(([k, t]) => `<button data-a="${k}" class="${S.aba === k ? 'on' : ''}">${t}</button>`).join('')}</nav>
     <main id="main"></main>`;
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.aba = b.dataset.a; desenhar(); });
   document.getElementById('sair').onclick = () => sb.auth.signOut();
   const nv = document.getElementById('novo'); if (nv) nv.onclick = () => formEmpresa(null);
   const m = document.getElementById('main');
-  ({ lista: () => lista(m, false), fin: () => lista(m, true), painel: () => painel(m), usuarios: () => usuarios(m), cfg: () => config(m) })[S.aba]();
+  ({ lista: () => lista(m, false), fin: () => lista(m, true), painel: () => painel(m), usuarios: () => usuarios(m), logs: () => logs(m), cfg: () => config(m) })[S.aba]();
 }
 
 const numSt = s => { const m = /^(\d+)\./.exec(s || ''); return m ? m[1] : '0'; };
@@ -330,15 +336,15 @@ function formEmpresa(r) {
   document.body.appendChild(d);
   const fechar = () => d.remove();
   d.querySelector('#cx').onclick = fechar;
-  if (!pode()) { // perfil de consulta: só visualiza
+  if (!pode(novo ? 'criar_empresas' : 'editar_empresas')) { // sem permissão: só visualiza
     d.querySelectorAll('.fg input, .fg select, .fg textarea').forEach(x => x.disabled = true);
     d.querySelector('#sv')?.remove();
-    d.querySelector('h2').insertAdjacentHTML('afterend', '<p class="msg" style="margin:0 0 8px">Somente leitura: seu perfil é de consulta.</p>');
+    d.querySelector('h2').insertAdjacentHTML('afterend', '<p class="msg" style="margin:0 0 8px">Somente leitura: seu perfil não pode alterar empresas.</p>');
   }
   d.onclick = e => { if (e.target === d) fechar(); };
   const del = d.querySelector('#del'); // só administradores veem o botão (e o banco só aceita deles)
   if (del) del.onclick = async () => {
-    if (!confirm(`Excluir "${r.empresa}" definitivamente?`)) return;
+    if (!(await confirmar(`Excluir "${r.empresa}" definitivamente? Esta ação não pode ser desfeita.`))) return;
     const { error } = await sb.from('empresas').delete().eq('id', r.id);
     if (error) return toast(traduz(error.message));
     fechar(); await carregarTudo(); desenhar(); toast('Empresa excluída.');
@@ -421,13 +427,14 @@ function listaGrupo(titulo, rows, filtro = false) {
 
 // ---------- Usuários (admin) ----------
 // ---------- Usuários (admin): cadastro e perfis ----------
-const PAPEL_NOME = { admin: 'Administrador', editor: 'Editor', consulta: 'Consulta' };
+const PAPEL_NOME = { admin: 'Administrador', editor: 'Editor', consulta: 'Leitor' };
 let msgCad = '';
 const selPapel = (attr, atual, id = '') => `<select ${id ? `id="${id}"` : ''} ${attr}>${Object.entries(PAPEL_NOME).map(([v, t]) => `<option value="${v}" ${v === atual ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
 
 function usuarios(m) {
   const convs = S.convites || [];
-  m.innerHTML = `<div class="grid2">
+  if (S.subUsr === 'permissoes') return permissoes(m);
+  m.innerHTML = subAbas() + `<div class="grid2">
     <div class="box"><h3>Cadastrar novo usuário</h3>
       <label>Nome</label><input id="cn" placeholder="Nome da pessoa">
       <label>E-mail</label><input id="ce" type="email" placeholder="o e-mail que ela vai usar">
@@ -437,9 +444,9 @@ function usuarios(m) {
       ${convs.length ? `<h3 style="margin-top:14px">Aguardando primeiro acesso</h3>${convs.map(c => `<div class="li" style="align-items:center"><span><b>${esc(c.nome) || '(sem nome)'}</b><br><small>${esc(c.email)} · ${PAPEL_NOME[c.papel]}</small></span><button class="btn rd" data-rc="${esc(c.email)}">Cancelar</button></div>`).join('')}` : ''}
     </div>
     <div class="box"><h3>Perfis de acesso</h3>
-      <div class="li"><span><b>Administrador</b></span><span>tudo, inclusive usuários e configurações</span></div>
+      <div class="li"><span><b>Administrador</b></span><span>tudo, inclusive usuários, permissões, logs e configurações</span></div>
       <div class="li"><span><b>Editor</b></span><span>cadastra e altera empresas</span></div>
-      <div class="li"><span><b>Consulta</b></span><span>só visualiza</span></div>
+      <div class="li"><span><b>Leitor</b></span><span>só visualiza</span></div>
       <p style="margin-top:10px;color:var(--mut);font-size:13px">Para cadastrar: informe o e-mail e o perfil. Envie à pessoa o link do sistema. Ao criar a conta com esse e-mail, ela já entra liberada.</p>
     </div>
   </div>
@@ -449,6 +456,7 @@ function usuarios(m) {
       ${p.status !== 'aprovado' ? `<button class="btn ok" data-a="aprovado" data-u="${p.id}">Aprovar</button>` : ''}${p.status !== 'recusado' ? `<button class="btn rd" data-a="recusado" data-u="${p.id}">${p.status === 'aprovado' ? 'Bloquear' : 'Recusar'}</button>` : ''}
       <button class="btn rd" data-x="${p.id}" data-nome="${esc(p.nome || p.email)}">Excluir</button>`}</span></div>`).join('')}</div>`;
 
+  bindSub(m);
   document.getElementById('cad').onclick = async () => {
     const nome = document.getElementById('cn').value.trim(), email = document.getElementById('ce').value.trim().toLowerCase(), papel = document.getElementById('cp').value;
     if (!email) return toast('Informe o e-mail.');
@@ -475,7 +483,7 @@ function usuarios(m) {
     await carregarTudo(); desenhar(); toast('Perfil alterado.');
   });
   m.querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
-    if (!confirm(`Excluir o usuário ${b.dataset.nome}? Ele perde o acesso e precisará de novo convite para voltar.`)) return;
+    if (!(await confirmar(`Excluir o usuário ${b.dataset.nome}? Ele perde o acesso e precisará de novo convite para voltar.`))) return;
     const { error } = await sb.rpc('excluir_usuario', { alvo: b.dataset.x });
     if (error) return toast(traduz(error.message));
     await carregarTudo(); desenhar(); toast('Usuário excluído.');
@@ -487,6 +495,87 @@ function usuarios(m) {
     if (error) return toast(traduz(error.message));
     await carregarTudo(); desenhar(); toast('Atualizado.');
   });
+}
+
+// ---------- Pop de confirmação (substitui o confirm() do navegador) ----------
+// Mostra a mensagem com os botões Excluir e Cancelar. Devolve true só se clicar em Excluir.
+function confirmar(texto, titulo = 'Confirmar exclusão') {
+  return new Promise(resolve => {
+    const d = document.createElement('div'); d.className = 'modal';
+    d.innerHTML = `<div class="mc" style="max-width:420px"><h2>${esc(titulo)}</h2><p style="margin:8px 0 16px">${esc(texto)}</p>
+      <div class="acts"><button class="btn rd" id="ok">Excluir</button><button class="btn sec" id="cc">Cancelar</button></div></div>`;
+    document.body.appendChild(d);
+    const fim = v => { d.remove(); resolve(v); };
+    d.querySelector('#ok').onclick = () => fim(true);
+    d.querySelector('#cc').onclick = () => fim(false);
+    d.onclick = e => { if (e.target === d) fim(false); };
+  });
+}
+
+// ---------- Subabas de Usuários: Usuários | Permissões ----------
+function subAbas() {
+  return `<div class="sub">${[['usuarios', 'Usuários'], ['permissoes', 'Permissões']].map(([k, t]) => `<button data-su="${k}" class="${S.subUsr === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+}
+function bindSub(m) { m.querySelectorAll('[data-su]').forEach(b => b.onclick = () => { S.subUsr = b.dataset.su; desenhar(); }); }
+
+// Matriz de permissões: cada perfil com as permissões marcadas. Marcar adiciona, desmarcar retira.
+function permissoes(m) {
+  const papeis = ['admin', 'editor', 'consulta'];
+  const tem = (p, chave) => S.papelPerm.some(x => x.papel === p && x.permissao === chave);
+  const celula = (p, k) => {
+    if (p === 'admin') return '<input type="checkbox" checked disabled title="O administrador sempre tem esta permissão">';
+    if (k.so_admin) return '<span title="Exclusiva do administrador" style="color:var(--mut)">—</span>';
+    return `<input type="checkbox" data-pp="${p}" data-perm="${esc(k.chave)}" ${tem(p, k.chave) ? 'checked' : ''}>`;
+  };
+  m.innerHTML = subAbas() + `<div class="box"><h3>Permissões por perfil</h3>
+    <p style="margin:0 0 10px;color:var(--mut);font-size:13px">Marque para dar a permissão ao perfil e desmarque para retirar. A mudança vale para todos os usuários desse perfil, que precisam recarregar a página. Permissões exclusivas do administrador não podem ser dadas a outros perfis.</p>
+    <div class="tw"><table class="tl"><thead><tr><th>Permissão</th>${papeis.map(p => `<th style="text-align:center">${PAPEL_NOME[p]}</th>`).join('')}</tr></thead><tbody>
+    ${S.permCat.map(k => `<tr><td><b>${esc(k.descricao)}</b>${k.so_admin ? '<br><small style="color:var(--mut)">Somente administrador</small>' : ''}</td>${papeis.map(p => `<td style="text-align:center">${celula(p, k)}</td>`).join('')}</tr>`).join('')}
+    </tbody></table></div></div>`;
+  bindSub(m);
+  m.querySelectorAll('input[data-pp]').forEach(cb => cb.onchange = async () => {
+    const papel = cb.dataset.pp, permissao = cb.dataset.perm;
+    const { error } = cb.checked
+      ? await sb.from('papel_permissoes').insert({ papel, permissao })
+      : await sb.from('papel_permissoes').delete().eq('papel', papel).eq('permissao', permissao);
+    if (error) { cb.checked = !cb.checked; return toast(traduz(error.message)); }
+    await carregarTudo(); desenhar(); toast('Permissão atualizada.');
+  });
+}
+
+// ---------- Logs de alterações (somente administrador) ----------
+const LOG_TAB = { empresas: 'Empresa', perfis: 'Usuário', convites: 'Convite', papel_permissoes: 'Permissão', configuracoes: 'Configurações', prazos_formulario: 'Prazos', listas: 'Listas' };
+const LOG_ACAO = { INSERT: 'Criou', UPDATE: 'Alterou', DELETE: 'Excluiu' };
+const LOG_CAMPO = { empresa: 'Empresa', form: 'Form', status: 'Status', pagamento: 'Pagamento', data_pgto: 'Data do pagamento', bookkeeper: 'Bookkeeper', pendencia: 'Pendência', contato: 'Contato', email: 'E-mail', telefone: 'Telefone', nome: 'Nome', papel: 'Perfil', status_aprovacao: 'Aprovação', dias_prazo: 'Dias de prazo', dias_cobranca: 'Dias entre cobranças', annual_report: 'Annual report', deadline: 'Deadline', permissao: 'Permissão' };
+const logData = iso => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' });
+const logVal = v => v === null || v === undefined || v === '' ? 'vazio' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+function logDetalhes(l) {
+  if (l.acao === 'INSERT') return 'Novo registro';
+  if (l.acao === 'DELETE') return 'Registro removido';
+  const a = l.antes || {}, d = l.depois || {};
+  return Object.keys(d).map(k => `${esc(LOG_CAMPO[k] || k)}: <s>${esc(logVal(a[k]))}</s> → ${esc(logVal(d[k]))}`).join('<br>') || '—';
+}
+async function logs(m) {
+  m.innerHTML = '<p style="color:var(--mut)">Carregando logs...</p>';
+  const { data, error } = await sb.from('logs').select('*').order('criado_em', { ascending: false }).limit(1000);
+  if (error) { m.innerHTML = ''; return toast(traduz(error.message)); }
+  const tabelas = [...new Set(data.map(l => l.tabela))];
+  m.innerHTML = `<div class="bar">
+      <input id="lq" placeholder="Buscar usuário, empresa, campo, valor...">
+      <select id="lt"><option value="">Todas as tabelas</option>${tabelas.map(t => `<option value="${esc(t)}">${esc(LOG_TAB[t] || t)}</option>`).join('')}</select>
+      <span id="lc" style="align-self:center;color:var(--mut)"></span></div>
+    <div class="tw" style="max-height:calc(100vh - 190px)"><table class="tl"><thead><tr><th>Data e hora</th><th>Usuário</th><th>Ação</th><th>Tabela</th><th>Registro</th><th>Alterações</th></tr></thead><tbody id="lb"></tbody></table></div>
+    <div class="cards" id="lcards"></div>`;
+  const desenha = () => {
+    const q = document.getElementById('lq').value.toLowerCase(), t = document.getElementById('lt').value;
+    const rows = data.filter(l => (!t || l.tabela === t) && (!q || [l.usuario_nome, l.usuario_email, l.registro, JSON.stringify([l.antes, l.depois])].some(x => String(x || '').toLowerCase().includes(q))));
+    document.getElementById('lc').textContent = `${rows.length} de ${data.length} registros`;
+    document.getElementById('lb').innerHTML = rows.map(l => `<tr><td>${logData(l.criado_em)}</td><td>${esc(l.usuario_nome || '')}<br><small>${esc(l.usuario_email || '')}</small></td><td>${LOG_ACAO[l.acao] || esc(l.acao)}</td><td>${esc(LOG_TAB[l.tabela] || l.tabela)}</td><td>${esc(l.registro || '')}</td><td style="white-space:normal;min-width:260px">${logDetalhes(l)}</td></tr>`).join('') || '<tr><td colspan="6">Nenhum registro.</td></tr>';
+    document.getElementById('lcards').innerHTML = rows.map(l => `<div class="c"><b>${LOG_ACAO[l.acao] || esc(l.acao)} ${esc(LOG_TAB[l.tabela] || l.tabela)}: ${esc(l.registro || '')}</b><small>${logData(l.criado_em)} · ${esc(l.usuario_nome || l.usuario_email || '')}</small><small>${logDetalhes(l)}</small></div>`).join('');
+  };
+  document.getElementById('lq').oninput = desenha;
+  document.getElementById('lt').onchange = desenha;
+  desenha();
 }
 
 // ---------- Configurações (admin) ----------
