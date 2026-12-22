@@ -89,3 +89,24 @@ th.on{background:#d3e1f4}th.on .fi{color:var(--az2);font-weight:700}
 .sub{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
 .sub button{border:1px solid var(--bd);background:#fff;padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600;color:var(--mut)}
 .sub button.on{background:var(--az);color:#fff;border-color:var(--az)}
+/* Controle das Mensais */
+.mok{font-weight:700;color:#1b2430}.mag{font-weight:700;color:#d00000}
+.mvz{display:inline-block;width:18px;height:12px;border:1px solid var(--bd);border-radius:3px;vertical-align:middle}
+.leg{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--mut);margin:-2px 0 8px}
+table.tm td,table.tm th{border-right:1px solid #eef1f5}
+table.tm .mc0{text-align:center;min-width:34px;padding:5px 2px}
+table.tm td.mclk{cursor:pointer}table.tm td.mclk:hover{background:#eef4fb}
+table.tm .mcur{background:#fff8e1}
+table.tm tr.mtop td{border-top:2px solid var(--bd)}
+table.tm td.memp{cursor:pointer;min-width:170px;white-space:normal}table.tm td.memp:hover{background:#f4f7fb}
+table.tm td.mobs{white-space:normal;min-width:160px;color:#b00000}
+.monl{background:#92d050;padding:0 3px;border-radius:3px}
+tr.menc td,.c.menc{opacity:.55}
+.kpi.sel{outline:2px solid var(--az2)}
+.mchk{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:12px}
+.mchk label{display:flex;gap:6px;align-items:center;text-transform:none;font-weight:400;color:var(--tx);font-size:14px;margin:0}
+.mchk input{width:auto}
+.mcc{margin-top:6px}.mgr{display:grid;grid-template-columns:repeat(12,1fr);gap:2px;margin-top:3px}
+.mgr span{text-align:center;font-size:11px;padding:4px 0;border:1px solid var(--bd);border-radius:4px;color:var(--mut)}
+.mgr span.gl{background:#1b2430;color:#fff;border-color:#1b2430}.mgr span.ga{background:#fde2e2;color:#d00000;border-color:#d00000;font-weight:700}
+.c b[data-me],.c b[data-ma]{cursor:pointer;text-decoration:underline}

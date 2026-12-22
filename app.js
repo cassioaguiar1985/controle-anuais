@@ -28,7 +28,7 @@ async function iniciar() {
   if (!S.user) return telaLogin();
   const { data: p, error } = await sb.from('perfis').select('*').eq('id', S.user.id).maybeSingle();
   if (error) return telaErro(error.message);
-  S.perfil = p;
+  S.perfil = p; M.carregado = false; M.op = ''; // outro usuário pode ter entrado: as mensais são por operador
   if (!p || p.status !== 'aprovado') return telaEspera(p);
   if (!(await carregarTudo())) return;
   desenhar();
@@ -159,17 +159,17 @@ function pode(permissao) {
 }
 function desenhar() {
   const pend = S.perfis.filter(p => p.status === 'pendente').length;
-  const abas = [['lista', 'Lista'], ['painel', 'Painel'], ['fin', 'Finalizadas e canceladas']];
+  const abas = [['lista', 'Lista'], ['painel', 'Painel'], ['fin', 'Finalizadas e canceladas'], ['mensais', 'Controle das Mensais']];
   if (S.perfil.is_admin) abas.push(['usuarios', 'Usuários' + (pend ? ` (${pend})` : '')], ['logs', 'Logs'], ['cfg', 'Configurações']);
   $app.innerHTML = `<header><h1>Controle de Anuais</h1>
-      ${pode('criar_empresas') ? '<button class="btn" id="novo">+ Empresa</button>' : ''}<button class="btn" id="sair">Sair</button></header>
+      ${pode('criar_empresas') && S.aba !== 'mensais' ? '<button class="btn" id="novo">+ Empresa</button>' : ''}<button class="btn" id="sair">Sair</button></header>
     <nav>${abas.map(([k, t]) => `<button data-a="${k}" class="${S.aba === k ? 'on' : ''}">${t}</button>`).join('')}</nav>
     <main id="main"></main>`;
-  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.aba = b.dataset.a; desenhar(); });
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { S.aba = b.dataset.a; if (S.aba === 'mensais') M.carregado = false; desenhar(); }); // mensais: recarrega ao abrir a aba
   document.getElementById('sair').onclick = () => sb.auth.signOut();
   const nv = document.getElementById('novo'); if (nv) nv.onclick = () => formEmpresa(null);
   const m = document.getElementById('main');
-  ({ lista: () => lista(m, false), fin: () => lista(m, true), painel: () => painel(m), usuarios: () => usuarios(m), logs: () => logs(m), cfg: () => config(m) })[S.aba]();
+  ({ lista: () => lista(m, false), fin: () => lista(m, true), painel: () => painel(m), mensais: () => mensais(m), usuarios: () => usuarios(m), logs: () => logs(m), cfg: () => config(m) })[S.aba]();
 }
 
 const numSt = s => { const m = /^(\d+)\./.exec(s || ''); return m ? m[1] : '0'; };
@@ -519,11 +519,11 @@ function usuarios(m) {
 
 // ---------- Pop de confirmação (substitui o confirm() do navegador) ----------
 // Mostra a mensagem com os botões Excluir e Cancelar. Devolve true só se clicar em Excluir.
-function confirmar(texto, titulo = 'Confirmar exclusão') {
+function confirmar(texto, titulo = 'Confirmar exclusão', botao = 'Excluir') {
   return new Promise(resolve => {
     const d = document.createElement('div'); d.className = 'modal';
     d.innerHTML = `<div class="mc" style="max-width:420px"><h2>${esc(titulo)}</h2><p style="margin:8px 0 16px">${esc(texto)}</p>
-      <div class="acts"><button class="btn rd" id="ok">Excluir</button><button class="btn sec" id="cc">Cancelar</button></div></div>`;
+      <div class="acts"><button class="btn rd" id="ok">${esc(botao)}</button><button class="btn sec" id="cc">Cancelar</button></div></div>`;
     document.body.appendChild(d);
     const fim = v => { d.remove(); resolve(v); };
     d.querySelector('#ok').onclick = () => fim(true);
@@ -564,9 +564,10 @@ function permissoes(m) {
 }
 
 // ---------- Logs de alterações (somente administrador) ----------
-const LOG_TAB = { empresas: 'Empresa', perfis: 'Usuário', convites: 'Convite', papel_permissoes: 'Permissão', configuracoes: 'Configurações', prazos_formulario: 'Prazos', listas: 'Listas' };
+const LOG_TAB = { empresas: 'Empresa', perfis: 'Usuário', convites: 'Convite', papel_permissoes: 'Permissão', configuracoes: 'Configurações', prazos_formulario: 'Prazos', listas: 'Listas', mensais_empresas: 'Mensal', mensais_contas: 'Conta mensal', mensais_avulsos: 'Avulso' };
 const LOG_ACAO = { INSERT: 'Criou', UPDATE: 'Alterou', DELETE: 'Excluiu' };
-const LOG_CAMPO = { empresa: 'Empresa', form: 'Form', status: 'Status', pagamento: 'Pagamento', data_pgto: 'Data do pagamento', bookkeeper: 'Bookkeeper', pendencia: 'Pendência', contato: 'Contato', email: 'E-mail', telefone: 'Telefone', nome: 'Nome', papel: 'Perfil', status_aprovacao: 'Aprovação', dias_prazo: 'Dias de prazo', dias_cobranca: 'Dias entre cobranças', annual_report: 'Annual report', deadline: 'Deadline', permissao: 'Permissão' };
+const LOG_CAMPO = { empresa: 'Empresa', form: 'Form', status: 'Status', pagamento: 'Pagamento', data_pgto: 'Data do pagamento', bookkeeper: 'Bookkeeper', pendencia: 'Pendência', contato: 'Contato', email: 'E-mail', telefone: 'Telefone', nome: 'Nome', papel: 'Perfil', status_aprovacao: 'Aprovação', dias_prazo: 'Dias de prazo', dias_cobranca: 'Dias entre cobranças', annual_report: 'Annual report', deadline: 'Deadline', permissao: 'Permissão',
+  conta: 'Conta', operador_id: 'Operador', observacoes: 'Observações', m1: 'Jan', m2: 'Fev', m3: 'Mar', m4: 'Abr', m5: 'Mai', m6: 'Jun', m7: 'Jul', m8: 'Ago', m9: 'Set', m10: 'Out', m11: 'Nov', m12: 'Dez' };
 const logData = iso => new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' });
 const logVal = v => v === null || v === undefined || v === '' ? 'vazio' : typeof v === 'object' ? JSON.stringify(v) : String(v);
 function logDetalhes(l) {
