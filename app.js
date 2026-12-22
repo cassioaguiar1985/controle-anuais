@@ -260,16 +260,36 @@ function lista(m, fin) {
       <input id="q" placeholder="Buscar empresa, contato, e-mail..." value="${esc(S.busca)}">
       <select id="fm" class="mob"><option value="">Filtrar por coluna...</option>${COLS.map(c => `<option value="${c[0]}">${c[1]}${F[c[0]] ? ' (filtrado)' : ''}</option>`).join('')}</select>
       ${nF || ord ? `<button class="btn sec" id="lf">Limpar filtros${nF ? ` (${nF})` : ''}</button>` : ''}
+      <button class="btn sec" id="xl" title="Baixa em Excel os lançamentos que estão na tela, com os mesmos filtros e a mesma ordem">Baixar Excel</button>
       <span style="align-self:center;color:var(--mut)">${rows.length} de ${base.length}</span></div>
     <div class="tw" style="max-height:calc(100vh - 190px)"><table class="tl"><thead><tr>${COLS.map(th).join('')}</tr></thead><tbody>
       ${rows.map(r => `<tr class="row" data-id="${r.id}">${COLS.map(c => `<td ${css(corCelula(r, c[0], dup))}>${textoCelula(r, c[0])}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div>
     <div class="cards">${rows.map(r => `<div class="c" data-id="${r.id}" ${css(corLinha(r))}><b>${esc(r.empresa)}</b><small>${esc(r.form)} · deadline ${fmtData(r.deadline)}</small><small>${esc(r.status) || 'sem status'} · ${esc(r.pagamento)}</small><small>${esc(r.bookkeeper)} ${tagSit(r)} ${r.enviar ? '<span class="tag t-env">ENVIAR</span>' : ''}</small></div>`).join('')}</div>`;
   document.getElementById('q').oninput = e => { S.busca = e.target.value; const p = e.target.selectionStart; lista(m, fin); const n = document.getElementById('q'); n.focus(); n.setSelectionRange(p, p); };
+  document.getElementById('xl').onclick = () => baixarExcel(rows, fin, dup);
   const lf = document.getElementById('lf'); if (lf) lf.onclick = () => { S.filt[tabKey(fin)] = {}; delete S.ord[tabKey(fin)]; lista(m, fin); };
   document.getElementById('fm').onchange = e => { const k = e.target.value; e.target.value = ''; if (k) abreFiltro(k, null, fin, m); }; // volta ao início para poder escolher a mesma coluna de novo
   m.querySelectorAll('th[data-k]').forEach(t => t.onclick = ev => { ev.stopPropagation(); abreFiltro(t.dataset.k, t, fin, m); });
   m.querySelectorAll('[data-id]').forEach(el => el.onclick = () => formEmpresa(S.emp.find(x => x.id == el.dataset.id)));
+}
+
+// ---------- Baixar Excel: as mesmas linhas, colunas, ordem e cores da tela ----------
+const LARG_XL = { empresa: 34, pendencia: 30, contato: 26, situacao: 22, status: 22, pagamento: 22, annual_report: 16, bookkeeper: 16 };
+function baixarExcel(rows, fin, dup) {
+  if (!rows.length) return toast('Nenhum lançamento para baixar.');
+  const linhas = rows.map(r => COLS.map(([k, , t]) => {
+    const c = corCelula(r, k, dup) || {};
+    const v = t === 'c' && r.enviar ? { v: 'ENVIAR' } : t ? { v: r[k], t: 'd' } : { v: r[k] };
+    return { ...v, bg: c.bg, cor: c.cor, b: c.b };
+  }));
+  const blob = gerarXlsx({ aba: fin ? 'Finalizadas e canceladas' : 'Lista', cabecalho: COLS.map(c => c[1]), larguras: COLS.map(c => LARG_XL[c[0]] || 13), linhas });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `controle-anuais-${fin ? 'finalizadas' : 'lista'}-${hoje()}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast(`Planilha gerada com ${rows.length} lançamento${rows.length > 1 ? 's' : ''}.`);
 }
 
 function fechaPop() { document.getElementById('pop')?.remove(); document.removeEventListener('mousedown', foraPop, true); }
