@@ -82,6 +82,7 @@ function fixos(corpo, m) {
   corpo.innerHTML = `<div class="kpis">${kpi('', ativos.length, 'Empresas ativas')}${kpi('', contasAtivas.length, 'Contas')}${kpi('ag', nAg, 'Meses aguardando lançamento', nAg ? 'rd' : '')}${ma ? kpi('falta', nFalta, `Contas sem ${MESES[ma - 1]} lançado`, nFalta ? 'rd' : '') : ''}</div>
     ${barraMensal(`<label class="pc" style="display:flex;align-items:center;gap:6px;margin:0;text-transform:none;font-weight:400;color:var(--tx)"><input type="checkbox" id="menc" style="width:auto" ${M.encerradas ? 'checked' : ''}> Mostrar encerradas</label>
       ${pode('criar_empresas') ? `<button class="btn" id="mnova">+ Empresa</button>${doAno.length && !temProx ? `<button class="btn sec" id="mcopia">Copiar empresas para ${prox}</button>` : ''}` : ''}
+      <button class="btn sec" id="mxl" title="Baixa em Excel as empresas e contas que estão na tela, com as marcações dos meses">Baixar Excel</button>
       <span style="align-self:center;color:var(--mut)">${rows.length} empresa(s)</span>`)}
     <div class="leg"><span class="mok">OK</span> lançado <span class="mag">OK</span> aguardando lançamento <span class="mvz"></span> não feito${ed ? ' · clique no mês para mudar' : ''}</div>
     <div class="tw" style="max-height:calc(100vh - 300px)"><table class="tl tm"><thead><tr><th>#</th><th>Empresa</th>${admin ? '<th>Operador</th>' : ''}<th>Form</th><th>Type</th><th>Due date</th><th>Conta</th>${MESES.map((t, i) => `<th class="mc0 ${ma === i + 1 ? 'mcur' : ''}">${t}</th>`).join('')}<th>Observações</th></tr></thead><tbody>
@@ -108,6 +109,7 @@ function fixos(corpo, m) {
   if (ed) corpo.querySelectorAll('.mclk[data-mc]').forEach(el => el.onclick = () => trocaMes('mensais_contas', M.contas, +el.dataset.mc, +el.dataset.mm, redesenha));
   const nv = corpo.querySelector('#mnova'); if (nv) nv.onclick = () => formMensal(null, m);
   const cp = corpo.querySelector('#mcopia'); if (cp) cp.onclick = () => copiarAno(ano, prox, m);
+  corpo.querySelector('#mxl').onclick = () => excelFixos(rows, ano);
 }
 
 const FLAGS = [['inventory', 'Inventory'], ['sales_tax', 'Sales tax'], ['dec_1099', '1099'], ['payroll', 'Payroll'], ['personal_tax', 'Personal tax']];
@@ -232,7 +234,7 @@ function avulsos(corpo, m) {
     .sort((a, b) => String(a.data_pedido || '9').localeCompare(String(b.data_pedido || '9')) || a.id - b.id);
   const abertos = rows.filter(r => !r.data_conclusao).length;
   corpo.innerHTML = `<div class="kpis"><div class="kpi"><b>${rows.length}</b>Pedidos avulsos</div><div class="kpi ${abertos ? 'rd' : ''}"><b>${abertos}</b>Sem data de conclusão</div></div>
-    ${barraMensal(`${pode('criar_empresas') ? '<button class="btn" id="mnav">+ Avulso</button>' : ''}<span style="align-self:center;color:var(--mut)">${rows.length} pedido(s)</span>`)}
+    ${barraMensal(`${pode('criar_empresas') ? '<button class="btn" id="mnav">+ Avulso</button>' : ''}<button class="btn sec" id="mxl" title="Baixa em Excel os pedidos avulsos que estão na tela, com as marcações dos meses">Baixar Excel</button><span style="align-self:center;color:var(--mut)">${rows.length} pedido(s)</span>`)}
     <div class="leg"><span class="mok">OK</span> lançado <span class="mag">OK</span> aguardando lançamento${ed ? ' · clique no mês para mudar, na empresa para abrir' : ''}</div>
     <div class="tw" style="max-height:calc(100vh - 300px)"><table class="tl tm"><thead><tr><th>Data</th><th>Empresa</th>${admin ? '<th>Operador</th>' : ''}<th>Meses</th><th>Pedido por</th>${MESES.map(t => `<th class="mc0">${t}</th>`).join('')}<th>Início</th><th>Conclusão</th><th>Comentários</th></tr></thead><tbody>
     ${rows.map(r => `<tr class="mtop"><td>${fmtData(r.data_pedido)}</td><td class="memp" data-ma="${r.id}"><b>${esc(r.empresa)}</b></td>${admin ? `<td>${esc(nomeOp(r.operador_id))}</td>` : ''}<td>${esc(r.periodo)}</td><td>${esc(r.pedido_por)}</td>
@@ -246,6 +248,7 @@ function avulsos(corpo, m) {
   corpo.querySelectorAll('[data-ma]').forEach(el => el.onclick = () => formAvulso(M.av.find(x => x.id == el.dataset.ma), m));
   if (ed) corpo.querySelectorAll('.mclk[data-mv]').forEach(el => el.onclick = () => trocaMes('mensais_avulsos', M.av, +el.dataset.mv, +el.dataset.mm, redesenha));
   const nv = corpo.querySelector('#mnav'); if (nv) nv.onclick = () => formAvulso(null, m);
+  corpo.querySelector('#mxl').onclick = () => excelAvulsos(rows, M.ano);
 }
 
 const CAMPOS_AV = [['data_pedido', 'Data do pedido', 'date'], ['empresa', 'Empresa', 'text'], ['periodo', 'Meses (ex.: JAN - SEPT)', 'text'], ['pedido_por', 'Pedido por', 'text'],
@@ -285,4 +288,48 @@ function formAvulso(r, m) {
     if (!res.data.length) return erro('Outra pessoa alterou este pedido enquanto você editava. Feche e abra de novo.');
     fechar(); await carregarMensais(); mensais(m); toast('Salvo.');
   };
+}
+
+// ---------- Baixar Excel das mensais: o que está na tela, no formato da planilha ----------
+// Mês: "OK" preto = lançado, "OK" vermelho = aguardando lançamento, vazio = não feito (como na planilha).
+const xlMes = v => v === 'lancado' ? { v: 'OK', b: 1 } : v === 'aguardando' ? { v: 'OK', cor: '#FF0000', b: 1 } : { v: '' };
+const xlSN = v => ({ v: v ? 'YES' : 'NO' });
+function baixarBlob(blob, nome, msg) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast(msg);
+}
+function excelFixos(rows, ano) {
+  if (!rows.length) return toast('Nenhuma empresa para baixar.');
+  const admin = S.perfil.is_admin;
+  const cab = ['#', 'Empresa', 'Atividade / notas', ...(admin ? ['Operador'] : []), 'Form', 'Type', 'Due date', 'Inventory', 'Sales tax', '1099', 'Payroll', 'Personal tax',
+    'SB loan', 'Annual report', 'BOI', 'Contatos', 'Extratos', 'Conta', ...MESES, 'Observações', 'ProSeries', 'Hora marcada', 'Encerrada'];
+  const larg = [5, 34, 30, ...(admin ? [18] : []), 9, 14, 11, 10, 10, 7, 9, 12, 14, 14, 10, 32, 26, 24, ...MESES.map(() => 6), 34, 12, 12, 10];
+  const linhas = [];
+  rows.forEach((r, n) => {
+    const cs = contasDe(r.id), lista = cs.length ? cs : [null];
+    lista.forEach((c, j) => {
+      const prim = j === 0, so = v => prim ? v : { v: '' }; // dados da empresa só na primeira linha, como na planilha
+      const nome = { v: r.empresa, b: 1, bg: r.acesso_online ? '#92D050' : undefined };
+      linhas.push([{ v: String(n + 1) }, nome, so({ v: r.atividade }), ...(admin ? [{ v: nomeOp(r.operador_id) }] : []),
+        so({ v: r.form }), so({ v: r.tipo }), so({ v: r.due_date, t: 'd' }), so(xlSN(r.inventory)), so(xlSN(r.sales_tax)), so(xlSN(r.dec_1099)), so(xlSN(r.payroll)), so(xlSN(r.personal_tax)),
+        so({ v: r.sb_loan }), so({ v: r.annual_report }), so({ v: r.boi }), so({ v: r.contatos }), so({ v: r.extratos }),
+        { v: c ? c.conta : '' }, ...MESES.map((_, i) => c ? xlMes(c['m' + (i + 1)]) : { v: '' }),
+        so({ v: r.observacoes, cor: '#C00000' }), so({ v: r.proseries }), so({ v: r.hora_marcada }), so({ v: r.encerrada ? 'SIM' : '' })]);
+    });
+  });
+  baixarBlob(gerarXlsx({ aba: `Fixos ${ano}`, cabecalho: cab, larguras: larg, linhas }), `controle-mensais-fixos-${ano}-${hoje()}.xlsx`,
+    `Planilha gerada com ${rows.length} empresa${rows.length > 1 ? 's' : ''}.`);
+}
+function excelAvulsos(rows, ano) {
+  if (!rows.length) return toast('Nenhum pedido avulso para baixar.');
+  const admin = S.perfil.is_admin;
+  const cab = ['Data', 'Empresa', ...(admin ? ['Operador'] : []), 'Meses', 'Pedido por', ...MESES, 'Data início', 'Data conclusão', 'Comentários'];
+  const larg = [11, 34, ...(admin ? [18] : []), 14, 16, ...MESES.map(() => 6), 12, 14, 40];
+  const linhas = rows.map(r => [{ v: r.data_pedido, t: 'd' }, { v: r.empresa, b: 1 }, ...(admin ? [{ v: nomeOp(r.operador_id) }] : []), { v: r.periodo }, { v: r.pedido_por },
+    ...MESES.map((_, i) => xlMes(r['m' + (i + 1)])), { v: r.data_inicio, t: 'd' }, { v: r.data_conclusao, t: 'd' }, { v: r.comentarios }]);
+  baixarBlob(gerarXlsx({ aba: `Avulsos ${ano}`, cabecalho: cab, larguras: larg, linhas }), `controle-mensais-avulsos-${ano}-${hoje()}.xlsx`,
+    `Planilha gerada com ${rows.length} pedido${rows.length > 1 ? 's' : ''}.`);
 }
